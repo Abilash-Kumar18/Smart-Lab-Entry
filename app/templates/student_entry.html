@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Lab entry · {{ app_name }}{% endblock %}
+{% block body_class %}student{% endblock %}
+
+{% block body %}
+<main class="card">
+  <header class="student-header">
+    <div>
+      <span class="label">Lab</span>
+      <strong id="lab-name">{{ ctx.lab_name or "Not set" }}</strong>
+    </div>
+    <div>
+      <span class="label">System</span>
+      <strong id="system-number">{{ "Laptop" if ctx.is_laptop else ctx.system_number }}</strong>
+    </div>
+    <div>
+      <span class="label">Time now</span>
+      <strong id="server-time">--:--</strong>
+    </div>
+  </header>
+
+  <form id="entry-form" autocomplete="off"
+        data-server-date="{{ server_date }}"
+        data-is-laptop="{{ 'true' if ctx.is_laptop else 'false' }}"
+        data-has-lab="{{ 'true' if ctx.lab_id else 'false' }}">
+    <label for="register_number">Register number</label>
+    <input id="register_number" name="register_number" type="text" inputmode="text"
+           autocomplete="off" autocapitalize="characters" spellcheck="false"
+           placeholder="e.g. 21CSE1234" required autofocus
+           hx-get="/api/students/_" hx-trigger="keyup changed delay:350ms"
+           hx-swap="none">
+
+    <div id="student-info" class="student-info" aria-live="polite"></div>
+
+    <div class="row">
+      <div class="col">
+        <label for="in_time">In time</label>
+        <input id="in_time" name="in_time" type="time" required>
+      </div>
+      <div class="col">
+        <label for="out_time">Out time</label>
+        <input id="out_time" name="out_time" type="time" required>
+      </div>
+    </div>
+
+    <div id="lab-picker" class="lab-picker" {% if not ctx.is_laptop or ctx.lab_id %}hidden{% endif %}>
+      <label for="lab_code">Lab</label>
+      <select id="lab_code" name="lab_code">
+        <option value="">Pick the lab</option>
+        {% for lab in labs %}
+        <option value="{{ lab.code }}">{{ lab.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <p class="privacy">
+      We store your register number, name, department, year, lab, system and times,
+      visible to lab staff only.
+    </p>
+
+    <button type="submit" id="submit-btn">Submit entry</button>
+    <div id="form-error" class="error" role="alert" hidden></div>
+  </form>
+
+  <section id="confirmation" class="confirmation" hidden aria-live="polite"></section>
+</main>
+{% endblock %}

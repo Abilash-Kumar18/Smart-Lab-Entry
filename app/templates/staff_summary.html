@@ -1,0 +1,30 @@
+{% extends "base_staff.html" %}
+{% block title %}Reports · {{ app_name }}{% endblock %}
+
+{% block content %}
+<div class="panel">
+  <h1>Usage summary</h1>
+  <form id="summary-filters" class="filters">
+    <div class="field"><label for="s-dim">Group by</label>
+      <select id="s-dim" name="dimension">
+        <option value="lab">Lab</option>
+        <option value="department">Department</option>
+        <option value="year">Year</option>
+        <option value="day">Day</option>
+      </select>
+    </div>
+    <div class="field"><label for="s-from">From</label><input type="date" id="s-from" name="from"></div>
+    <div class="field"><label for="s-to">To</label><input type="date" id="s-to" name="to"></div>
+    <button type="submit">Show</button>
+    <button type="button" class="secondary" id="summary-csv">Export CSV</button>
+  </form>
+</div>
+<div class="panel">
+  <div class="table-wrap">
+    <table id="summary-table">
+      <thead><tr><th>Group</th><th>Entries</th><th>Hours</th></tr></thead>
+      <tbody><tr><td colspan="3" class="muted">Loading&hellip;</td></tr></tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

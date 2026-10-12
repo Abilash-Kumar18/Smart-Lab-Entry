@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block body_class %}staff{% endblock %}
+{% block head %}<script src="/static/js/staff.js" defer></script>{% endblock %}
+
+{% block body %}
+<div class="topbar" data-csrf="{{ staff.csrf_token or '' }}">
+  <strong>{{ app_name }}</strong>
+  <a href="/staff/entries">Entries</a>
+  <a href="/staff/live">Live</a>
+  <a href="/staff/conflicts">Conflicts</a>
+  {% if staff.role in ("hod", "it_admin") %}<a href="/staff/summary">Reports</a>{% endif %}
+  {% if staff.role == "it_admin" %}<a href="/staff/admin">Admin</a>{% endif %}
+  <span class="spacer"></span>
+  <span class="who">{{ staff.name }} &middot; {{ staff.role }}</span>
+  <button class="small secondary" id="logout-btn" type="button">Sign out</button>
+</div>
+<div class="container">
+  {% block content %}{% endblock %}
+</div>
+{% endblock %}

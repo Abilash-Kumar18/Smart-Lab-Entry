@@ -1,0 +1,10 @@
+{% extends "base_staff.html" %}
+{% block title %}Live · {{ app_name }}{% endblock %}
+
+{% block content %}
+<div class="panel">
+  <h1>In the lab right now</h1>
+  <p class="muted" id="live-updated"></p>
+  <div id="live-body"><p class="muted">Loading&hellip;</p></div>
+</div>
+{% endblock %}

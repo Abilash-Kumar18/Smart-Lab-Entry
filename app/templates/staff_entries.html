@@ -1,0 +1,45 @@
+{% extends "base_staff.html" %}
+{% block title %}Entries · {{ app_name }}{% endblock %}
+
+{% block content %}
+<div class="panel">
+  <h1>Lab entries</h1>
+  <form id="filters" class="filters">
+    <div class="field"><label for="f-from">From</label><input type="date" id="f-from" name="date_from"></div>
+    <div class="field"><label for="f-to">To</label><input type="date" id="f-to" name="date_to"></div>
+    <div class="field"><label for="f-lab">Lab id</label><input type="number" id="f-lab" name="lab_id" min="1"></div>
+    <div class="field"><label for="f-system">System id</label><input type="number" id="f-system" name="system_id" min="1"></div>
+    <div class="field"><label for="f-dept">Department id</label><input type="number" id="f-dept" name="department_id" min="1"></div>
+    <div class="field"><label for="f-year">Year</label>
+      <select id="f-year" name="year"><option value="">Any</option>
+        {% for y in range(1, 7) %}<option value="{{ y }}">{{ y }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="field"><label for="f-reg">Register no.</label><input type="search" id="f-reg" name="register_number"></div>
+    <div class="field"><label for="f-status">Status</label>
+      <select id="f-status" name="status">
+        <option value="">Active</option><option value="cancelled">Cancelled</option>
+      </select>
+    </div>
+    <button type="submit">Apply</button>
+    <a class="btn secondary" id="export-link" href="/api/staff/entries/export.csv">Export CSV</a>
+  </form>
+</div>
+
+<div class="panel">
+  <div class="table-wrap">
+    <table id="entries-table">
+      <thead>
+        <tr><th>Sno</th><th>Register no.</th><th>Name</th><th>Dept</th><th>Year</th>
+        <th>Lab</th><th>System</th><th>In</th><th>Out</th><th>Status</th><th></th></tr>
+      </thead>
+      <tbody><tr><td colspan="11" class="muted">Loading&hellip;</td></tr></tbody>
+    </table>
+  </div>
+  <div class="inline-form" style="margin-top:14px;">
+    <button type="button" id="prev-page" class="small secondary">Previous</button>
+    <span id="page-info" class="muted">Page 1</span>
+    <button type="button" id="next-page" class="small secondary">Next</button>
+  </div>
+</div>
+{% endblock %}
