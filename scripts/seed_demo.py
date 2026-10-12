@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from sqlalchemy import delete, select  # noqa: E402
 
 from app.db import SessionLocal  # noqa: E402
+from app.deps import hash_token  # noqa: E402
 from app.models import (  # noqa: E402
     AuditLog,
     Department,
@@ -30,7 +31,6 @@ from app.models import (  # noqa: E402
     Student,
     System,
 )
-from app.deps import hash_token  # noqa: E402
 from app.security import hash_password  # noqa: E402
 from app.services.systems import new_token, startup_link, startup_script  # noqa: E402
 from app.timeutil import tz  # noqa: E402
@@ -122,7 +122,7 @@ def main() -> int:
         print("PC codes and startup links (shown once, not stored in plain text)")
         print("=" * 70)
         system_ids: list[int] = []
-        for lab_code, lab in labs.items():
+        for _lab_code, lab in labs.items():
             for index in range(1, 6):
                 number = f"PC-{index:02d}"
                 exists = db.scalar(

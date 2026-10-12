@@ -81,7 +81,7 @@ async def login_submit(request: Request, db: Session = Depends(get_db)) -> Respo
         )
 
     csrf = new_csrf_token()
-    staff.last_login_at = dt.datetime.now(dt.timezone.utc)
+    staff.last_login_at = dt.datetime.now(dt.UTC)
     audit_service.record(
         db, staff=staff, action="login", source_ip=client_ip(request)
     )
@@ -333,7 +333,7 @@ def edit_entry(
         changes["system_id"] = {"from": entry.system_id, "to": system.id}
         entry.system_id = system.id
 
-    entry.updated_at = dt.datetime.now(dt.timezone.utc)
+    entry.updated_at = dt.datetime.now(dt.UTC)
     audit_service.record(
         db,
         staff=staff,
@@ -369,7 +369,7 @@ def cancel_entry(
     if entry.status == "cancelled":
         raise ApiError(409, "already_cancelled", "This entry is already cancelled")
     entry.status = "cancelled"
-    entry.updated_at = dt.datetime.now(dt.timezone.utc)
+    entry.updated_at = dt.datetime.now(dt.UTC)
     audit_service.record(
         db,
         staff=staff,

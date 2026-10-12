@@ -104,21 +104,23 @@ def create_entry(
 
 
 def base_entry_query() -> Select:
-    return select(Entry).options(joinedload(Entry.lab), joinedload(Entry.system))
+    return select(Entry).options(
+        joinedload(Entry.lab), joinedload(Entry.system), joinedload(Entry.department)
+    )
 
 
 def apply_filters(
     stmt: Select,
     *,
-    lab_ids: list[int] | None,
-    date_from: dt.date | None,
-    date_to: dt.date | None,
-    lab_id: int | None,
-    system_id: int | None,
-    department_id: int | None,
-    year: int | None,
-    register_number: str | None,
-    status: str | None,
+    lab_ids: list[int] | None = None,
+    date_from: dt.date | None = None,
+    date_to: dt.date | None = None,
+    lab_id: int | None = None,
+    system_id: int | None = None,
+    department_id: int | None = None,
+    year: int | None = None,
+    register_number: str | None = None,
+    status: str | None = None,
 ) -> Select:
     if lab_ids is not None:
         if not lab_ids:
@@ -140,10 +142,7 @@ def apply_filters(
         stmt = stmt.where(Entry.student_year == year)
     if register_number:
         stmt = stmt.where(Entry.register_number == register_number.strip().upper())
-    if status:
-        stmt = stmt.where(Entry.status == status)
-    else:
-        stmt = stmt.where(Entry.status == "active")
+    stmt = stmt.where(Entry.status == status) if status else stmt.where(Entry.status == "active")
     return stmt
 
 

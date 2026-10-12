@@ -89,6 +89,11 @@ def _department_by_code(db: Session, code: str | None) -> Department | None:
     return dept
 
 
+def _as_time(value: str) -> dt.time:
+    """Parse a validated HH:MM string into a datetime.time for the Time column."""
+    return dt.time.fromisoformat(value)
+
+
 def _page_args(request: Request) -> tuple[int, int]:
     q = request.query_params
     try:
@@ -215,7 +220,7 @@ def update_student(
     student.department_id = dept.id
     student.year = payload.year
     student.active = payload.active
-    student.updated_at = dt.datetime.now(dt.timezone.utc)
+    student.updated_at = dt.datetime.now(dt.UTC)
     audit_service.record(
         db, staff=staff, action="edit_student",
         details={"register_number": student.register_number}, source_ip=client_ip(request),
@@ -243,15 +248,17 @@ def create_lab(
     db: Session = Depends(get_db),
 ) -> dict:
     _require_admin(staff)
-    if payload.closes_at <= payload.opens_at:
+    opens_at = _as_time(payload.opens_at)
+    closes_at = _as_time(payload.closes_at)
+    if closes_at <= opens_at:
         raise ApiError(422, "bad_hours", "Closing time must be after opening time")
     dept = _department_by_code(db, payload.department_code)
     lab = Lab(
         code=payload.code.strip().lower(),
         name=payload.name.strip(),
         department_id=dept.id if dept else None,
-        opens_at=payload.opens_at,
-        closes_at=payload.closes_at,
+        opens_at=opens_at,
+        closes_at=closes_at,
         active=payload.active,
     )
     db.add(lab)
@@ -280,9 +287,9 @@ def update_lab(
         dept = _department_by_code(db, payload.department_code)
         lab.department_id = dept.id if dept else None
     if payload.opens_at is not None:
-        lab.opens_at = payload.opens_at
+        lab.opens_at = _as_time(payload.opens_at)
     if payload.closes_at is not None:
-        lab.closes_at = payload.closes_at
+        lab.closes_at = _as_time(payload.closes_at)
     if payload.active is not None:
         lab.active = payload.active
     if lab.closes_at <= lab.opens_at:

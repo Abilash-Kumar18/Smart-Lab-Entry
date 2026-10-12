@@ -78,22 +78,25 @@ def import_csv(
 
         student = db.get(Student, register)
         if student is None:
-            db.add(
-                Student(
-                    register_number=register,
-                    name=row["name"],
-                    department_id=dept.id,
-                    year=year,
-                    active=True,
-                )
+            student = Student(
+                register_number=register,
+                name=row["name"],
+                department_id=dept.id,
+                year=year,
+                active=True,
             )
+            db.add(student)
+            # Flush so a later row with the same register number finds this
+            # student in the identity map and updates it instead of inserting
+            # a duplicate (which would raise a PK violation on commit).
+            db.flush()
             added += 1
         else:
             student.name = row["name"]
             student.department_id = dept.id
             student.year = year
             student.active = True
-            student.updated_at = dt.datetime.now(dt.timezone.utc)
+            student.updated_at = dt.datetime.now(dt.UTC)
             updated += 1
 
     db.add(
