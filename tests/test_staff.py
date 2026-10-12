@@ -6,6 +6,8 @@ import datetime as dt
 
 from app.db import SessionLocal
 from app.models import AuditLog, Lab
+from app.timeutil import today as kol_today
+from app.timeutil import tz as kol_tz
 from tests.conftest import csrf_headers, login, make_entry, new_client
 
 
@@ -114,14 +116,19 @@ def test_scope_leak_export(client, seed):
     assert "Chitra" not in res.text
 
 
-def test_live_view(client, seed):
-    # Widen the seeded lab's hours so an entry covering the whole day is valid
-    # and therefore always "in progress now", regardless of the test run time.
+def test_live_view(client, seed, monkeypatch):
+    # Widen the seeded lab's hours so an entry covering the whole day is valid,
+    # then freeze "now" at midday IST so the live query (entries in progress
+    # now) is deterministic regardless of the time the suite runs at.
     with SessionLocal() as db:
         lab = db.get(Lab, seed.cse_lab)
         lab.opens_at = dt.time(0, 0)
         lab.closes_at = dt.time(23, 59)
         db.commit()
+
+    fixed_now = dt.datetime.combine(kol_today(), dt.time(12, 0), tzinfo=kol_tz())
+    monkeypatch.setattr("app.services.reports.now", lambda: fixed_now)
+
     _make(seed, seed.student, seed.system_pc_hash, "00:00", "23:00")
     login(client, "itadmin")
     data = client.get("/api/staff/live").json()

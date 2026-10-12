@@ -16,6 +16,22 @@ from app.timeutil import combine, day_bounds, today
 
 EXCLUSION_SQLSTATE = "23P01"
 UNIQUE_SQLSTATE = "23505"
+# PostgreSQL aborts one transaction with a deadlock when two concurrent
+# inserts race on shared exclusion-constraint locks (SQLSTATE 40P01). Both
+# transactions are overlapping by definition; treat it as the same conflict,
+# never a 500.
+DEADLOCK_SQLSTATE = "40P01"
+
+
+def _conflict_error(exc: IntegrityError) -> ApiError | None:
+    sqlstate = getattr(exc.orig, "sqlstate", None)
+    if sqlstate in (EXCLUSION_SQLSTATE, DEADLOCK_SQLSTATE):
+        return ApiError(
+            409,
+            "overlap",
+            "You already have a lab entry that overlaps this time",
+        )
+    return None
 
 
 def _student_or_404(db: Session, register_number: str) -> Student:
@@ -92,13 +108,9 @@ def create_entry(
         db.flush()
     except IntegrityError as exc:
         db.rollback()
-        sqlstate = getattr(exc.orig, "sqlstate", None)
-        if sqlstate == EXCLUSION_SQLSTATE:
-            raise ApiError(
-                409,
-                "overlap",
-                "You already have a lab entry that overlaps this time",
-            ) from exc
+        error = _conflict_error(exc)
+        if error is not None:
+            raise error from exc
         raise
     return entry
 

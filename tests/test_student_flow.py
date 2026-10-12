@@ -128,6 +128,32 @@ def test_simultaneous_submits_save_exactly_one(seed):
     assert sorted(results) == [201, 409], results
 
 
+def test_concurrent_overlap_burst_never_5xx(seed):
+    """A burst of overlapping submits returns only 201/409.
+
+    PostgreSQL can abort one transaction with a deadlock (40P01) while two
+    inserts race on the same exclusion-constraint locks; the app must turn
+    that into a 409 conflict, never a 500.
+    """
+
+    def submit(_) -> int:
+        c = new_client()
+        c.cookies.set("lr_pc", seed.system_pc_hash, domain="testserver.local")
+        return make_entry(
+            c,
+            register_number=seed.student,
+            in_time="10:00",
+            out_time="11:00",
+        ).status_code
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(submit, range(8)))
+
+    assert results.count(201) == 1, results
+    assert all(code in (201, 409) for code in results), results
+    assert 500 not in results
+
+
 def test_laptop_with_lab_code_saves_without_system(seed):
     res = make_entry(
         new_client(),

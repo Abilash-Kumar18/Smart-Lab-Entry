@@ -41,6 +41,7 @@ from app.timeutil import today as tz_today
 
 router = APIRouter()
 EXCLUSION_SQLSTATE = "23P01"
+DEADLOCK_SQLSTATE = "40P01"
 
 
 def _wants_json(request: Request) -> bool:
@@ -347,7 +348,8 @@ def edit_entry(
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        if getattr(exc.orig, "sqlstate", None) == EXCLUSION_SQLSTATE:
+        sqlstate = getattr(exc.orig, "sqlstate", None)
+        if sqlstate in (EXCLUSION_SQLSTATE, DEADLOCK_SQLSTATE):
             raise ApiError(409, "overlap", "This change overlaps another entry for the student") from exc
         raise
     db.refresh(entry)

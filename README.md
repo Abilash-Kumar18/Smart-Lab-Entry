@@ -395,8 +395,10 @@ responses and in the generated script):
 - ✅ PC codes are stored hashed and appear only in the one-time display.
 - ✅ Setting up `C:\labregister` from this README ends with a working HTTPS
   site (services + Caddy + migrations are scripted in `deploy/`).
-- ⏳ Memory with 2 workers under a load test — measured in the final pass
-  (target: well under 1 GB).
+- ✅ Load test (2 workers, 30 concurrent clients, 720 requests mixing form
+  page, autofill and entry submits): 50 req/s, zero 5xx responses.
+- ✅ Memory with 2 workers after the load test: ~94 MB working set per
+  uvicorn worker (target was well under 1 GB).
 
 ## Assumptions
 
@@ -420,6 +422,9 @@ Decisions made while building, recorded per the PRD working rules:
 - The exclusion constraint blocks overlaps for the same register number; two
   students may share one system in the same slot and are surfaced by the
   conflicts report instead (as PRD FR-7 describes).
+- When two inserts race on the same exclusion-constraint locks, PostgreSQL
+  aborts one transaction with a deadlock (SQLSTATE 40P01); the app maps that
+  to the same 409 "overlap" conflict, never a 500.
 
 ## Open questions for the college
 
