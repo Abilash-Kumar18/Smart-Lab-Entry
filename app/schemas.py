@@ -11,7 +11,13 @@ TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 REGISTER_RE = re.compile(r"^[A-Z0-9/\-]{3,20}$")
 
 
-class EntryCreate(BaseModel):
+class RequestModel(BaseModel):
+    """Base for request payloads: unknown fields are rejected (422)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class EntryCreate(RequestModel):
     register_number: str = Field(min_length=1, max_length=20)
     in_time: str
     out_time: str
@@ -72,7 +78,7 @@ class EntryOut(BaseModel):
     status: str
 
 
-class EntryUpdate(BaseModel):
+class EntryUpdate(RequestModel):
     in_time: str | None = None
     out_time: str | None = None
     system_id: int | None = None
@@ -89,16 +95,11 @@ class EntryUpdate(BaseModel):
         return v
 
 
-class ReasonIn(BaseModel):
+class ReasonIn(RequestModel):
     reason: str = Field(min_length=3, max_length=500)
 
 
-class LoginIn(BaseModel):
-    username: str = Field(min_length=1, max_length=64)
-    password: str = Field(min_length=1, max_length=256)
-
-
-class GlossaryStudentIn(BaseModel):
+class GlossaryStudentIn(RequestModel):
     register_number: str = Field(min_length=1, max_length=20)
     name: str = Field(min_length=1, max_length=200)
     department_code: str = Field(min_length=1, max_length=20)
@@ -106,7 +107,7 @@ class GlossaryStudentIn(BaseModel):
     active: bool = True
 
 
-class LabIn(BaseModel):
+class LabIn(RequestModel):
     code: str = Field(min_length=1, max_length=64)
     name: str = Field(min_length=1, max_length=200)
     department_code: str | None = None
@@ -123,7 +124,7 @@ class LabIn(BaseModel):
         return v
 
 
-class LabUpdate(BaseModel):
+class LabUpdate(RequestModel):
     name: str | None = None
     department_code: str | None = None
     opens_at: str | None = None
@@ -131,17 +132,17 @@ class LabUpdate(BaseModel):
     active: bool | None = None
 
 
-class SystemIn(BaseModel):
+class SystemIn(RequestModel):
     lab_id: int
     system_number: str = Field(min_length=1, max_length=64)
 
 
-class SystemUpdate(BaseModel):
+class SystemUpdate(RequestModel):
     system_number: str | None = Field(default=None, max_length=64)
     active: bool | None = None
 
 
-class StaffIn(BaseModel):
+class StaffIn(RequestModel):
     username: str = Field(min_length=1, max_length=64)
     name: str = Field(min_length=1, max_length=200)
     password: str = Field(min_length=8, max_length=256)
@@ -157,7 +158,7 @@ class StaffIn(BaseModel):
         return v
 
 
-class StaffUpdate(BaseModel):
+class StaffUpdate(RequestModel):
     name: str | None = None
     password: str | None = Field(default=None, min_length=8, max_length=256)
     role: str | None = None

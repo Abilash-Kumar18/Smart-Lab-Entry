@@ -113,6 +113,7 @@ Only these change between hosts.
 | --- | --- |
 | `DATABASE_URL` | PostgreSQL connection string (localhost only on the server) |
 | `SECRET_KEY` | Signs session cookies; unique per deployment |
+| `ENVIRONMENT` | `production` on the server — the app then refuses to start with an unset `SECRET_KEY` |
 | `ALLOWED_NETS` | Comma-separated CIDRs allowed to reach **any** route, including `/healthz` |
 | `TRUSTED_PROXIES` | Direct peers whose `X-Forwarded-For` is trusted (Caddy on localhost) |
 | `LAB_DOMAIN` | Public hostname used in startup links/scripts |
@@ -202,7 +203,7 @@ domain resolves and port 443 is reachable.
 cd C:\labregister
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-Copy-Item deploy\env.example .env    # edit: DATABASE_URL, SECRET_KEY,
+Copy-Item deploy\env.example .env    # edit: SECRET_KEY, ENVIRONMENT,
                                      # ALLOWED_NETS (college public IPs),
                                      # LAB_DOMAIN, COOKIE_SECURE=true,
                                      # BACKUP_BUCKET, ACME_EMAIL
@@ -425,6 +426,13 @@ Decisions made while building, recorded per the PRD working rules:
 - When two inserts race on the same exclusion-constraint locks, PostgreSQL
   aborts one transaction with a deadlock (SQLSTATE 40P01); the app maps that
   to the same 409 "overlap" conflict, never a 500.
+- Request JSON payloads are strict (`extra="forbid"`): unknown fields are a
+  422 instead of being silently ignored, so no field can be mass-assigned.
+- `ENVIRONMENT=production` makes startup fail fast when `SECRET_KEY` is
+  still the dev default or the env.example placeholder; local development
+  keeps the default and needs no extra setup.
+- The admin forms' edit/cancel actions use `prompt()` dialogs (no modals),
+  and the CSV import reads the file client-side via `fetch` multipart.
 
 ## Open questions for the college
 

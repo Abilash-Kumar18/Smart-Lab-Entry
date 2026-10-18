@@ -154,6 +154,20 @@ def test_concurrent_overlap_burst_never_5xx(seed):
     assert 500 not in results
 
 
+def test_unknown_payload_fields_rejected(seed):
+    """extra='forbid': an undeclared field is a 422, never silently stored."""
+    res = _pc_client(seed).post(
+        "/api/entries",
+        json={
+            "register_number": seed.student,
+            "in_time": "10:00",
+            "out_time": "11:00",
+            "is_admin": True,
+        },
+    )
+    assert res.status_code == 422
+
+
 def test_laptop_with_lab_code_saves_without_system(seed):
     res = make_entry(
         new_client(),

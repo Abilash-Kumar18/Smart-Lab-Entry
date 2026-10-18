@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,6 +14,8 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "Smart Lab Entry Register"
+    # "development" locally; the server's .env sets "production".
+    environment: str = "development"
     database_url: str = (
         "postgresql+psycopg://labregister:labregister@127.0.0.1:5432/labregister"
     )
@@ -48,6 +51,23 @@ class Settings(BaseSettings):
 
     debug: bool = False
     log_level: str = "INFO"
+
+    @model_validator(mode="after")
+    def production_needs_a_real_secret(self) -> Settings:
+        """Refuse to run in production with an unset or placeholder secret key.
+
+        Anyone who knows the default could forge staff session cookies.
+        """
+        placeholders = {"dev-secret-change-me", "change-me-to-a-long-random-string"}
+        if self.environment == "production" and (
+            self.secret_key in placeholders or len(self.secret_key) < 16
+        ):
+            raise ValueError(
+                "SECRET_KEY must be set to a long random value in production; "
+                'generate one with: python -c "import secrets; '
+                'print(secrets.token_urlsafe(48))"'
+            )
+        return self
 
     @property
     def allowed_net_list(self) -> list[str]:

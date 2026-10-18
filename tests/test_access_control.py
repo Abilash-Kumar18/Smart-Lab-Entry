@@ -69,3 +69,21 @@ def test_login_then_csrf_works(client, seed):
     login(client, "itadmin")
     headers = csrf_headers(client)
     assert headers["X-CSRF-Token"]
+
+
+def test_production_refuses_placeholder_secret_key():
+    import secrets
+
+    import pytest
+    from pydantic import ValidationError
+
+    from app.config import Settings
+
+    for placeholder in ("dev-secret-change-me", "change-me-to-a-long-random-string", "short"):
+        with pytest.raises(ValidationError):
+            Settings(environment="production", secret_key=placeholder)
+
+    real = Settings(environment="production", secret_key=secrets.token_urlsafe(48))
+    assert real.environment == "production"
+    # Local development keeps working with the default key.
+    assert Settings().environment == "development"
