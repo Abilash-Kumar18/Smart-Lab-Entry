@@ -10,11 +10,7 @@ staff accounts.
 Built against `PRD Smart Lab Entry Register.md` (the source of truth for the
 schema, indexes and API routes).
 
-**Stack (fixed in the PRD):** Python 3.12+, FastAPI, Uvicorn, Jinja2, HTMX
-(saved locally in `app/static`, no CDN), plain CSS, PostgreSQL 16,
-SQLAlchemy 2.0 (sync), Alembic, psycopg 3, Pydantic v2, argon2-cffi, pytest,
-ruff. No Node, no bundler, no Redis, no background workers. Runs on Windows
-and Linux.
+
 
 ---
 
@@ -401,47 +397,3 @@ responses and in the generated script):
 - ✅ Memory with 2 workers after the load test: ~94 MB working set per
   uvicorn worker (target was well under 1 GB).
 
-## Assumptions
-
-Decisions made while building, recorded per the PRD working rules:
-
-- PC cookie stores the SHA-256 token (not the raw code), satisfying "raw code
-  never in DB/responses/logs" — but the startup-script download therefore
-  needs the raw code as `?code=`, which it verifies against the hash.
-- `GET /api/staff/reports/summary` reads dates from `?from`/`?to` (also
-  `date_from`/`date_to`) as PRD day-bound semantics.
-- An extra helper route `GET /api/admin/departments` exists (used by the admin
-  forms) and a device cookie `lr_did` keys the rate limits per browser/PC.
-- CSV import requires columns `register_number, name, department_code, year`;
-  duplicate register numbers update in place, unknown departments are rejected
-  with a reason, and rejected rows are returned to the admin.
-- Laptops both remember their lab through `?l=LAB_CODE` and may pick a lab from
-  the form when none is set, per the PRD's open question; the simple link
-  printed at the door stays the default.
-- Live view shows entries whose planned window contains the current time
-  (status `active`), since out time is a plan, not a fact.
-- The exclusion constraint blocks overlaps for the same register number; two
-  students may share one system in the same slot and are surfaced by the
-  conflicts report instead (as PRD FR-7 describes).
-- When two inserts race on the same exclusion-constraint locks, PostgreSQL
-  aborts one transaction with a deadlock (SQLSTATE 40P01); the app maps that
-  to the same 409 "overlap" conflict, never a 500.
-- Request JSON payloads are strict (`extra="forbid"`): unknown fields are a
-  422 instead of being silently ignored, so no field can be mass-assigned.
-- `ENVIRONMENT=production` makes startup fail fast when `SECRET_KEY` is
-  still the dev default or the env.example placeholder; local development
-  keeps the default and needs no extra setup.
-- The admin forms' edit/cancel actions use `prompt()` dialogs (no modals),
-  and the CSV import reads the file client-side via `fetch` multipart.
-
-## Open questions for the college
-
-From the PRD's open-questions list — they affect setup, not build:
-
-- Student CSV and refresh cadence; the college's public IP addresses (fixed?).
-- Which domain/subdomain can point at the server.
-- AWS data residency (Mumbai / ap-south-1) acceptability.
-- Laptops: printed lab link vs. form picker (both are supported).
-- Windows, Linux or both lab PCs; who installs the startup scripts.
-- Lab opening/closing times; who owns the AWS account; retention period; the
-  pilot lab.
