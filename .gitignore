@@ -1,12 +1,44 @@
+# Python
 .venv/
+venv/
 __pycache__/
-*.pyc
-.env
-*.log
-.pytest_cache/
-.ruff_cache/
+*.py[cod]
+*$py.class
+*.egg-info/
 dist/
 build/
-*.egg-info/
-.DS_Store
+
+# Testing & linting
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Environment & secrets (keep example templates)
+.env
+.env.*
+!.env.example
+!deploy/env.example
+
+# Database backups, exports & TLS keys
 backups/
+*.dump
+*.sql.gz
+*.bak
+entries-*.csv
+*.key
+*.pem
+*.crt
+
+# Logs & temp files
+*.log
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo

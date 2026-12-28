@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly PostgreSQL backup for Smart Lab Entry Register
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=labregister
+WorkingDirectory=/opt/labregister
+EnvironmentFile=/opt/labregister/.env
+ExecStart=/opt/labregister/deploy/backup-linux.sh

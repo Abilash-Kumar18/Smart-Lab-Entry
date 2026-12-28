@@ -1,7 +1,7 @@
-"""SQLAlchemy 2.0 models mirroring the PRD schema exactly.
+"""SQLAlchemy 2.0 models matching PRD_Idea1.md v1.3 (10 tables).
 
-The exclusion constraint, GiST indexes and CHECK constraints that cannot be
-expressed with plain declarative syntax live in Alembic migration 0001.
+The exclusion constraint, GiST indexes, and PostgreSQL regex CHECK constraint
+live in Alembic migrations 0001 and 0002.
 """
 
 from __future__ import annotations
@@ -18,7 +18,6 @@ from sqlalchemy import (
     SmallInteger,
     Text,
     Time,
-    UniqueConstraint,
     func,
 )
 from sqlalchemy.dialects.postgresql import INET, JSONB
@@ -80,8 +79,7 @@ class System(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     lab_id: Mapped[int] = mapped_column(SmallInteger, ForeignKey("labs.id"), nullable=False)
-    system_number: Mapped[str] = mapped_column(Text, nullable=False)
-    token_hash: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
+    system_number: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -89,7 +87,23 @@ class System(Base):
 
     lab: Mapped[Lab] = relationship()
 
-    __table_args__ = (UniqueConstraint("lab_id", "system_number", name="systems_lab_number_key"),)
+    __table_args__ = (
+        CheckConstraint("system_number ~ '^[0-9]{1,6}$'", name="systems_number_numeric_check"),
+    )
+
+
+class TimeSlot(Base):
+    __tablename__ = "time_slots"
+
+    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    code: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
+    label: Mapped[str] = mapped_column(Text, nullable=False)
+    starts_at: Mapped[dt.time] = mapped_column(Time, nullable=False)
+    ends_at: Mapped[dt.time] = mapped_column(Time, nullable=False)
+    sort_order: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="0")
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+
+    __table_args__ = (CheckConstraint("ends_at > starts_at", name="time_slots_hours_check"),)
 
 
 class StaffUser(Base):
@@ -140,8 +154,11 @@ class Entry(Base):
     )
     student_year: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     lab_id: Mapped[int] = mapped_column(SmallInteger, ForeignKey("labs.id"), nullable=False)
-    system_id: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey("systems.id"), nullable=True
+    system_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("systems.id"), nullable=False
+    )
+    slot_id: Mapped[int | None] = mapped_column(
+        SmallInteger, ForeignKey("time_slots.id"), nullable=True
     )
     starts_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     ends_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -155,7 +172,8 @@ class Entry(Base):
     )
 
     lab: Mapped[Lab] = relationship()
-    system: Mapped[System | None] = relationship()
+    system: Mapped[System] = relationship()
+    slot: Mapped[TimeSlot | None] = relationship()
     department: Mapped[Department] = relationship()
 
     __table_args__ = (

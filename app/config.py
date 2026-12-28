@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 
 from pydantic import model_validator
@@ -29,18 +30,28 @@ class Settings(BaseSettings):
     lab_domain: str = "localhost"
     timezone: str = "Asia/Kolkata"
 
-    # Cookies.
+    # Slot default-selection rules and daily cutoff (24-hour HH:MM in TIMEZONE).
+    # Before morning_cutoff  -> Slot 1 + Slot 2 pre-checked
+    # morning_cutoff..lunch  -> none pre-checked (lunch window)
+    # afternoon_start..close -> Slot 3 pre-checked
+    # At/after closes_at     -> student submissions closed
+    morning_cutoff: str = "12:35"
+    afternoon_start: str = "13:30"
+    entry_closes_at: str = "16:00"
+
+    # Globally unique numeric PC number format (e.g. 1851, 1852, 1853).
+    pc_number_pattern: str = r"^[0-9]{1,6}$"
+
+    # Cookies (no PC/lab identity cookies; lr_did is only for per-browser rate limits).
     session_cookie: str = "lr_session"
-    pc_cookie: str = "lr_pc"
-    lab_cookie: str = "lr_lab"
     device_cookie: str = "lr_did"
     cookie_secure: bool = True
     session_max_age: int = 60 * 60 * 12  # staff session: 12 hours
-    # PC / lab cookies live for a year.
     device_cookie_max_age: int = 60 * 60 * 24 * 365
 
-    # Per-cookie rate limits (requests per minute). Everyone shares one college IP.
+    # Per-cookie rate limits (requests per minute). Many PCs may share one IP/NAT.
     autofill_rate: int = 20
+    pc_lookup_rate: int = 30
     submit_rate: int = 10
 
     page_size_default: int = 50
@@ -54,10 +65,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def production_needs_a_real_secret(self) -> Settings:
-        """Refuse to run in production with an unset or placeholder secret key.
-
-        Anyone who knows the default could forge staff session cookies.
-        """
+        """Refuse to run in production with an unset or placeholder secret key."""
         placeholders = {"dev-secret-change-me", "change-me-to-a-long-random-string"}
         if self.environment == "production" and (
             self.secret_key in placeholders or len(self.secret_key) < 16
@@ -67,6 +75,21 @@ class Settings(BaseSettings):
                 'generate one with: python -c "import secrets; '
                 'print(secrets.token_urlsafe(48))"'
             )
+        return self
+
+    @model_validator(mode="after")
+    def valid_cutoff_order(self) -> Settings:
+        """Validate HH:MM format and logical ordering of slot cutoff settings."""
+        time_re = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+        for field_name in ("morning_cutoff", "afternoon_start", "entry_closes_at"):
+            val = getattr(self, field_name)
+            if not time_re.match(val):
+                raise ValueError(f"{field_name} must be HH:MM in 24-hour format")
+        if not (self.morning_cutoff < self.afternoon_start < self.entry_closes_at):
+            raise ValueError(
+                "Expected MORNING_CUTOFF < AFTERNOON_START < ENTRY_CLOSES_AT"
+            )
+        re.compile(self.pc_number_pattern)
         return self
 
     @property

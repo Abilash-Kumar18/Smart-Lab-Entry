@@ -1,7 +1,7 @@
-"""Pytest fixtures. Uses a real PostgreSQL 16 database (labregister_test).
+"""Pytest fixtures for PRD_Idea1.md v1.3. Uses a real PostgreSQL 16 database (labregister_test).
 
-The test database is created and migrated once per session. Each test starts
-from an empty schema so the exclusion constraint and GiST indexes are present.
+The test database is recreated and migrated to head once per session. Each test
+starts from empty operational tables while keeping the seeded `time_slots` rows.
 """
 
 from __future__ import annotations
@@ -11,7 +11,6 @@ import os
 
 # --- environment must be set before importing the app ---------------------- #
 TEST_DB_NAME = "labregister_test"
-ADMIN_URL = "postgresql://labregister:labregister@127.0.0.1:5432/postgres"
 os.environ["DATABASE_URL"] = (
     f"postgresql+psycopg://labregister:labregister@127.0.0.1:5432/{TEST_DB_NAME}"
 )
@@ -21,20 +20,31 @@ os.environ["TRUSTED_PROXIES"] = "127.0.0.1,::1"
 os.environ["COOKIE_SECURE"] = "false"
 os.environ["LAB_DOMAIN"] = "test.local"
 os.environ["AUTOFILL_RATE"] = "1000"
+os.environ["PC_LOOKUP_RATE"] = "1000"
 os.environ["SUBMIT_RATE"] = "1000"
 os.environ["TIMEZONE"] = "Asia/Kolkata"
+os.environ["MORNING_CUTOFF"] = "12:35"
+os.environ["AFTERNOON_START"] = "13:30"
+os.environ["ENTRY_CLOSES_AT"] = "16:00"
 
 import psycopg  # noqa: E402
 import pytest  # noqa: E402
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy import text  # noqa: E402
+from sqlalchemy import select, text  # noqa: E402
 
 from app.db import SessionLocal, engine  # noqa: E402
-from app.deps import hash_token  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Department, Lab, StaffLab, StaffUser, Student, System  # noqa: E402
+from app.models import (  # noqa: E402
+    Department,
+    Lab,
+    StaffLab,
+    StaffUser,
+    Student,
+    System,
+    TimeSlot,
+)
 from app.security import hash_password, rate_limiter  # noqa: E402
 from app.timeutil import tz  # noqa: E402
 
@@ -42,15 +52,19 @@ ALLOWED_CLIENT = ("127.0.0.1", 51000)
 BLOCKED_CLIENT = ("8.8.8.8", 51000)
 
 
-def _recreate_database() -> None:
-    with psycopg.connect(ADMIN_URL, autocommit=True) as conn:
-        conn.execute(f"DROP DATABASE IF EXISTS {TEST_DB_NAME} WITH (FORCE)")
-        conn.execute(f"CREATE DATABASE {TEST_DB_NAME}")
+def _reset_schema() -> None:
+    """Reset the test database schema without requiring CREATEDB privilege."""
+    with psycopg.connect(
+        f"postgresql://labregister:labregister@127.0.0.1:5432/{TEST_DB_NAME}",
+        autocommit=True,
+    ) as conn:
+        conn.execute("DROP SCHEMA IF EXISTS public CASCADE")
+        conn.execute("CREATE SCHEMA public")
 
 
 @pytest.fixture(scope="session", autouse=True)
 def _database() -> None:
-    _recreate_database()
+    _reset_schema()
     cfg = Config("alembic.ini")
     cfg.set_main_option("sqlalchemy.url", os.environ["DATABASE_URL"])
     command.upgrade(cfg, "head")
@@ -71,11 +85,7 @@ def _clean() -> None:
 
 
 class ClientAddress:
-    """ASGI wrapper that fixes the client address the app sees.
-
-    Starlette's TestClient (0.41) has no `client=` argument, so the socket peer
-    is set here to test the allow-list middleware.
-    """
+    """ASGI wrapper that fixes the client address the app sees."""
 
     def __init__(self, asgi_app, ip: str) -> None:
         self.app = asgi_app
@@ -124,7 +134,7 @@ def seed(_clean) -> Seed:
             name="CSE Lab 1",
             department_id=cse.id,
             opens_at=dt.time(9, 0),
-            closes_at=dt.time(17, 0),
+            closes_at=dt.time(16, 0),
         )
         ece_lab = Lab(
             code="ece-lab-1",
@@ -136,20 +146,11 @@ def seed(_clean) -> Seed:
         db.add_all([cse_lab, ece_lab])
         db.flush()
 
-        raw_pc = "PC-CODE-CSE-01"
-        system = System(
-            lab_id=cse_lab.id, system_number="PC-01", token_hash=hash_token(raw_pc), active=True
-        )
-        inactive_system = System(
-            lab_id=cse_lab.id,
-            system_number="PC-02",
-            token_hash=hash_token("PC-CODE-INACTIVE"),
-            active=False,
-        )
-        ece_system = System(
-            lab_id=ece_lab.id, system_number="PC-01", token_hash=hash_token("PC-CODE-ECE-01")
-        )
-        db.add_all([system, inactive_system, ece_system])
+        sys_1851 = System(lab_id=cse_lab.id, system_number="1851", active=True)
+        sys_1852 = System(lab_id=cse_lab.id, system_number="1852", active=True)
+        sys_inactive = System(lab_id=cse_lab.id, system_number="1899", active=False)
+        sys_ece = System(lab_id=ece_lab.id, system_number="1901", active=True)
+        db.add_all([sys_1851, sys_1852, sys_inactive, sys_ece])
         db.flush()
 
         student = Student(
@@ -162,7 +163,10 @@ def seed(_clean) -> Seed:
             register_number="22ECE001", name="Chitra N", department_id=ece.id, year=1
         )
         inactive_student = Student(
-            register_number="22CSE999", name="Left College", department_id=cse.id, year=2,
+            register_number="22CSE999",
+            name="Left College",
+            department_id=cse.id,
+            year=2,
             active=False,
         )
         db.add_all([student, other, ece_student, inactive_student])
@@ -193,6 +197,8 @@ def seed(_clean) -> Seed:
                 StaffLab(staff_id=ece_incharge.id, lab_id=ece_lab.id),
             ]
         )
+
+        slot_map = {s.code: s.id for s in db.scalars(select(TimeSlot)).all()}
         db.commit()
 
         data = {
@@ -202,13 +208,14 @@ def seed(_clean) -> Seed:
             "ece_lab": ece_lab.id,
             "cse_lab_code": cse_lab.code,
             "ece_lab_code": ece_lab.code,
-            "system": system.id,
-            "system_pc_hash": hash_token(raw_pc),
-            "raw_pc": raw_pc,
-            "inactive_system": inactive_system.id,
-            "inactive_pc_hash": hash_token("PC-CODE-INACTIVE"),
-            "ece_system": ece_system.id,
-            "ece_pc_hash": hash_token("PC-CODE-ECE-01"),
+            "system": sys_1851.id,
+            "system_2": sys_1852.id,
+            "system_num": sys_1851.system_number,
+            "system_2_num": sys_1852.system_number,
+            "inactive_system": sys_inactive.id,
+            "inactive_system_num": sys_inactive.system_number,
+            "ece_system": sys_ece.id,
+            "ece_system_num": sys_ece.system_number,
             "student": student.register_number,
             "other": other.register_number,
             "ece_student": ece_student.register_number,
@@ -217,6 +224,9 @@ def seed(_clean) -> Seed:
             "hod": hod.id,
             "incharge": incharge.id,
             "ece_incharge": ece_incharge.id,
+            "slot_1_id": slot_map["slot_1"],
+            "slot_2_id": slot_map["slot_2"],
+            "slot_3_id": slot_map["slot_3"],
         }
     return Seed(**data)
 
@@ -236,10 +246,24 @@ def csrf_headers(client) -> dict:
     return {"X-CSRF-Token": client.cookies.get("lr_csrf") or ""}
 
 
-def make_entry(client, *, register_number: str, in_time: str = "10:00", out_time: str = "11:00", lab_code: str | None = None):
-    body = {"register_number": register_number, "in_time": in_time, "out_time": out_time}
-    if lab_code:
-        body["lab_code"] = lab_code
+def open_moment() -> dt.datetime:
+    """Return a deterministic timestamp on today's date inside morning lab hours (10:00)."""
+    d = dt.datetime.now(tz()).date()
+    return dt.datetime.combine(d, dt.time(10, 0)).replace(tzinfo=tz())
+
+
+def make_entry(
+    client,
+    *,
+    register_number: str,
+    system_number: str = "1851",
+    slots: list[str] | None = None,
+):
+    body = {
+        "register_number": register_number,
+        "system_number": system_number,
+        "slots": slots if slots is not None else ["slot_1"],
+    }
     return client.post("/api/entries", json=body)
 
 
@@ -254,5 +278,6 @@ __all__ = [
     "login",
     "make_entry",
     "new_client",
+    "open_moment",
     "today",
 ]

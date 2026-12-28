@@ -1,10 +1,11 @@
-"""Seed demo data: departments, labs, systems (with startup links), students, entries.
+"""Seed demo data for PRD_Idea1.md v1.3.
 
 Usage:
     python scripts/seed_demo.py [--wipe] [--students 200]
 
-The PC codes are printed once. They exist only here and as a SHA-256 hash in the
-database. Update demo staff passwords before any real use.
+Seeds departments, labs (09:00-16:00), time_slots, globally unique numeric PC
+numbers (1851-1855, 1901-1905), students, demo staff accounts, and sample entries.
+Update demo staff passwords before any real use.
 """
 
 from __future__ import annotations
@@ -20,7 +21,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from sqlalchemy import delete, select  # noqa: E402
 
 from app.db import SessionLocal  # noqa: E402
-from app.deps import hash_token  # noqa: E402
 from app.models import (  # noqa: E402
     AuditLog,
     Department,
@@ -30,10 +30,10 @@ from app.models import (  # noqa: E402
     StaffUser,
     Student,
     System,
+    TimeSlot,
 )
 from app.security import hash_password  # noqa: E402
-from app.services.systems import new_token, startup_link, startup_script  # noqa: E402
-from app.timeutil import tz  # noqa: E402
+from app.timeutil import combine, tz  # noqa: E402
 
 DEPARTMENTS = [
     ("CSE", "Computer Science and Engineering"),
@@ -42,14 +42,26 @@ DEPARTMENTS = [
 ]
 
 LABS = [
-    ("cse-lab-1", "CSE Lab 1", "CSE", dt.time(9, 0), dt.time(17, 0)),
+    ("cse-lab-1", "CSE Lab 1", "CSE", dt.time(9, 0), dt.time(16, 0)),
     ("ece-lab-1", "ECE Lab 1", "ECE", dt.time(9, 0), dt.time(16, 0)),
+]
+
+SYSTEM_NUMBERS = {
+    "cse-lab-1": ["1851", "1852", "1853", "1854", "1855"],
+    "ece-lab-1": ["1901", "1902", "1903", "1904", "1905"],
+}
+
+TIME_SLOTS = [
+    ("slot_1", "Slot 1 (09:00 - 10:40)", dt.time(9, 0), dt.time(10, 40), 1),
+    ("slot_2", "Slot 2 (10:55 - 12:30)", dt.time(10, 55), dt.time(12, 30), 2),
+    ("slot_3", "Slot 3 (13:30 - 16:00)", dt.time(13, 30), dt.time(16, 0), 3),
 ]
 
 STAFF = [
     ("itadmin", "IT Administrator", "it_admin", None, []),
     ("csehod", "CSE HOD", "hod", "CSE", []),
     ("incharge1", "CSE Lab In-charge", "lab_incharge", None, ["cse-lab-1"]),
+    ("eceincharge", "ECE Lab In-charge", "lab_incharge", None, ["ece-lab-1"]),
 ]
 
 
@@ -69,7 +81,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--wipe", action="store_true", help="Delete all data first")
     parser.add_argument("--students", type=int, default=200)
-    parser.add_argument("--with-entries", type=int, default=6)
+    parser.add_argument("--with-entries", type=int, default=5)
     args = parser.parse_args()
 
     random.seed(42)
@@ -77,6 +89,23 @@ def main() -> int:
     with SessionLocal() as db:
         if args.wipe:
             wipe(db)
+
+        # Ensure seeded time_slots exist.
+        slots: dict[str, TimeSlot] = {}
+        for code, label, starts, ends, order in TIME_SLOTS:
+            slot = db.scalar(select(TimeSlot).where(TimeSlot.code == code))
+            if slot is None:
+                slot = TimeSlot(
+                    code=code,
+                    label=label,
+                    starts_at=starts,
+                    ends_at=ends,
+                    sort_order=order,
+                    active=True,
+                )
+                db.add(slot)
+                db.flush()
+            slots[code] = slot
 
         departments: dict[str, Department] = {}
         for code, name in DEPARTMENTS:
@@ -117,36 +146,21 @@ def main() -> int:
                 for lab_code in lab_codes:
                     db.add(StaffLab(staff_id=staff.id, lab_id=labs[lab_code].id))
 
-        # Systems + startup scripts.
-        print("=" * 70)
-        print("PC codes and startup links (shown once, not stored in plain text)")
-        print("=" * 70)
-        system_ids: list[int] = []
-        for _lab_code, lab in labs.items():
-            for index in range(1, 6):
-                number = f"PC-{index:02d}"
-                exists = db.scalar(
-                    select(System).where(System.lab_id == lab.id, System.system_number == number)
-                )
-                if exists is None:
-                    raw = new_token()
-                    system = System(
-                        lab_id=lab.id, system_number=number, token_hash=hash_token(raw)
-                    )
-                    db.add(system)
+        # Globally unique numeric PC systems.
+        cse_systems: list[System] = []
+        for lab_code, numbers in SYSTEM_NUMBERS.items():
+            lab = labs[lab_code]
+            for number in numbers:
+                existing = db.scalar(select(System).where(System.system_number == number))
+                if existing is None:
+                    existing = System(lab_id=lab.id, system_number=number, active=True)
+                    db.add(existing)
                     db.flush()
-                    print(f"{lab.code} {number}: {startup_link(raw)}")
-                    print(f"  Windows .bat   -> {startup_script('windows', raw).strip()}")
-                    print(f"  Linux .desktop -> {startup_script('linux', raw).splitlines()[3].strip()}")
-                else:
-                    system_ids.append(exists.id)
-                    continue
-                system_ids.append(system.id)
-        print("=" * 70)
+                if lab_code == "cse-lab-1":
+                    cse_systems.append(existing)
 
         # Students.
-        existing_students = db.scalar(select(Student).limit(1)) is not None
-        if not existing_students:
+        if db.scalar(select(Student).limit(1)) is None:
             dept_codes = list(departments.keys())
             for i in range(1, args.students + 1):
                 dept = departments[dept_codes[i % len(dept_codes)]]
@@ -162,19 +176,15 @@ def main() -> int:
                 )
             db.flush()
 
-        # A few entries for today.
-        if args.with_entries:
+        # Sample entries for today.
+        if args.with_entries and cse_systems:
             students = list(db.scalars(select(Student).limit(args.with_entries)).all())
             lab = labs["cse-lab-1"]
-            today = dt.datetime.now(tz()).date().isoformat()
-            for index, student in enumerate(students):
-                start_hour = 9 + index
-                if start_hour >= 17:
-                    break
-                starts_at = dt.datetime.fromisoformat(f"{today}T{start_hour:02d}:00:00").replace(
-                    tzinfo=tz()
-                )
-                ends_at = starts_at + dt.timedelta(hours=1)
+            slot = slots["slot_1"]
+            today_date = dt.datetime.now(tz()).date()
+            starts_at = combine(today_date, slot.starts_at)
+            ends_at = combine(today_date, slot.ends_at)
+            for idx, student in enumerate(students):
                 already = db.scalar(
                     select(Entry).where(
                         Entry.register_number == student.register_number,
@@ -190,7 +200,8 @@ def main() -> int:
                         department_id=student.department_id,
                         student_year=student.year,
                         lab_id=lab.id,
-                        system_id=system_ids[index % len(system_ids)] if system_ids else None,
+                        system_id=cse_systems[idx % len(cse_systems)].id,
+                        slot_id=slot.id,
                         starts_at=starts_at,
                         ends_at=ends_at,
                     )
@@ -198,7 +209,8 @@ def main() -> int:
 
         db.commit()
 
-    print("Demo data ready. Demo staff logins use password 'password123':")
+    print("Demo data ready (PC numbers: 1851-1855 in CSE Lab 1, 1901-1905 in ECE Lab 1).")
+    print("Demo staff logins use password 'password123':")
     for username, name, role, _, _ in STAFF:
         print(f"  {username:12s} {role:12s} {name}")
     return 0

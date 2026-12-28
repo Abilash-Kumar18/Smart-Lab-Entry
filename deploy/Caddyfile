@@ -1,29 +1,24 @@
-# Caddyfile — Smart Lab Entry Register.
+# Caddyfile — Smart Lab Entry Register (Campus Server, PRD_Idea1.md v1.3)
 #
-# Serves the app over HTTPS (automatic Let's Encrypt) and enforces the
-# campus IP allow-list in front of the app, exactly as PRD FR-9 requires.
+# Serves the app over internal HTTPS and enforces the campus IP allow-list
+# in front of FastAPI.
 #
-# Environment variables used at parse time (set on the caddy Windows service
-# by install-services.ps1):
-#   LAB_DOMAIN      the public hostname, e.g. lab.example.edu
-#   ALLOWED_NETS    SPACE-separated CIDRs allowed to reach the site (Caddy's
-#                   remote_ip matcher needs spaces; install-services.ps1
-#                   converts the comma-separated value from the app's .env)
-#   ACME_EMAIL      contact address for Let's Encrypt certificate problems
+# Environment variables (set on the caddy service):
+#   LAB_DOMAIN      internal campus DNS name, e.g. labs.college.edu
+#   ALLOWED_NETS    SPACE-separated CIDRs allowed to reach the site
+#                   (e.g. "20.1.1.0/24")
 #
-# There are deliberately NO per-IP rate limits here: everyone in the college
-# shares one public IP, and the app already rate-limits per cookie.
-
-{
-	email {$ACME_EMAIL:admin@example.edu}
-}
+# If the college provides an internal CA certificate and key instead of
+# Caddy's built-in internal CA, replace `tls internal` with:
+#   tls /etc/caddy/certs/labs.crt /etc/caddy/certs/labs.key
+#
+# When using `tls internal`, install Caddy's root certificate on lab PCs
+# (Windows Group Policy; Linux OS trust store AND Firefox cert store).
 
 {$LAB_DOMAIN:localhost} {
+	tls internal
 	encode gzip
 
-	# 127.0.0.1 and ::1 are always allowed so local health checks work.
-	# ALLOWED_NETS is set by install-services.ps1; if it is missing, only
-	# loopback is allowed (everyone else gets 403 - safe failure).
 	@blocked not remote_ip 127.0.0.1 ::1 {$ALLOWED_NETS}
 	handle @blocked {
 		respond "Forbidden" 403

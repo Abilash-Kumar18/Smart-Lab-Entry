@@ -1,61 +1,50 @@
-"""Milestone 6: reports."""
+"""Report summary tests including the new `slot` dimension."""
 
 from __future__ import annotations
 
-from tests.conftest import login, make_entry, new_client
+from app.services import entries as entries_service
+from tests.conftest import login, make_entry, new_client, open_moment
 
 
-def _pc_client(pc_hash: str):
+def _seed_entries(seed, monkeypatch):
+    monkeypatch.setattr(entries_service, "now", open_moment)
     c = new_client()
-    c.cookies.set("lr_pc", pc_hash, domain="testserver.local")
-    return c
+    assert make_entry(c, register_number=seed.student, system_number="1851", slots=["slot_1", "slot_2"]).status_code == 201
+    assert make_entry(c, register_number=seed.ece_student, system_number="1901", slots=["slot_3"]).status_code == 201
 
 
-def _make(seed, register: str, pc_hash: str, in_time="10:00", out_time="11:00") -> None:
-    res = make_entry(_pc_client(pc_hash), register_number=register, in_time=in_time, out_time=out_time)
-    assert res.status_code == 201, res.text
-
-
-def test_summary_by_lab(client, seed):
-    _make(seed, seed.student, seed.system_pc_hash)
-    _make(seed, seed.ece_student, seed.ece_pc_hash)
+def test_summary_by_lab_dept_day_and_slot(client, seed, monkeypatch):
+    _seed_entries(seed, monkeypatch)
     login(client, "itadmin")
-    data = client.get("/api/staff/reports/summary?dimension=lab").json()
-    assert len(data["rows"]) == 2
-    assert sum(r["count"] for r in data["rows"]) == 2
-    assert all(r["hours"] == 1.0 for r in data["rows"])
+
+    lab_rows = client.get("/api/staff/reports/summary?dimension=lab").json()["rows"]
+    assert len(lab_rows) == 2
+
+    dept_rows = client.get("/api/staff/reports/summary?dimension=department").json()["rows"]
+    assert len(dept_rows) == 2
+
+    day_rows = client.get("/api/staff/reports/summary?dimension=day").json()["rows"]
+    assert len(day_rows) == 1
+    assert day_rows[0]["count"] == 3
+
+    slot_rows = client.get("/api/staff/reports/summary?dimension=slot").json()["rows"]
+    assert [r["count"] for r in slot_rows] == [1, 1, 1]
+    assert "Slot 1" in slot_rows[0]["label"]
 
 
-def test_summary_by_department(client, seed):
-    _make(seed, seed.student, seed.system_pc_hash)
-    login(client, "itadmin")
-    data = client.get("/api/staff/reports/summary?dimension=department").json()
-    assert len(data["rows"]) == 1
-    assert data["rows"][0]["count"] == 1
-
-
-def test_summary_by_day(client, seed):
-    _make(seed, seed.student, seed.system_pc_hash)
-    login(client, "itadmin")
-    data = client.get("/api/staff/reports/summary?dimension=day").json()
-    assert len(data["rows"]) == 1
-
-
-def test_summary_scoped_for_hod(client, seed):
-    _make(seed, seed.student, seed.system_pc_hash)
-    _make(seed, seed.ece_student, seed.ece_pc_hash)
+def test_summary_scoped_for_hod(client, seed, monkeypatch):
+    _seed_entries(seed, monkeypatch)
     login(client, "csehod")
-    data = client.get("/api/staff/reports/summary?dimension=lab").json()
-    assert len(data["rows"]) == 1
-    assert data["rows"][0]["count"] == 1
+    rows = client.get("/api/staff/reports/summary?dimension=lab").json()["rows"]
+    assert len(rows) == 1
+    assert rows[0]["count"] == 2
 
 
 def test_summary_forbidden_for_lab_incharge(client, seed):
     login(client, "incharge1")
-    assert client.get("/api/staff/reports/summary").status_code == 403
+    assert client.get("/api/staff/reports/summary?dimension=lab").status_code == 403
 
 
 def test_summary_bad_dimension(client, seed):
     login(client, "itadmin")
-    res = client.get("/api/staff/reports/summary?dimension=nope")
-    assert res.status_code == 422
+    assert client.get("/api/staff/reports/summary?dimension=nope").status_code == 422

@@ -1,17 +1,18 @@
-"""Admin routes (IT admin only): students, labs, systems, staff, audit log."""
+"""Admin routes (IT admin only): students, labs, systems (+CSV), staff, audit log."""
 
 from __future__ import annotations
 
 import datetime as dt
 
 from fastapi import APIRouter, Depends, File, Request, UploadFile
-from fastapi.responses import PlainTextResponse, Response
+from fastapi.responses import Response
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, joinedload
 
 from app.config import settings
 from app.db import get_db
-from app.deps import csrf_guard, hash_token, require_roles
+from app.deps import require_roles, require_roles_csrf
 from app.errors import ApiError
 from app.models import (
     AuditLog,
@@ -36,13 +37,15 @@ from app.services import audit as audit_service
 from app.services import students as students_service
 from app.services import systems as systems_service
 from app.templating import templates
+from app.timeutil import day_bounds, parse_date
 
 router = APIRouter()
 admin_only = require_roles("it_admin")
+admin_csrf = require_roles_csrf("it_admin")
 
 
 # --------------------------------------------------------------------------- #
-# Serialisers
+# Serialisers & helpers
 # --------------------------------------------------------------------------- #
 def _lab_dict(lab: Lab) -> dict:
     return {
@@ -60,6 +63,8 @@ def _system_dict(system: System) -> dict:
     return {
         "id": system.id,
         "lab_id": system.lab_id,
+        "lab_code": system.lab.code if system.lab else None,
+        "lab_name": system.lab.name if system.lab else None,
         "system_number": system.system_number,
         "active": system.active,
     }
@@ -90,8 +95,16 @@ def _department_by_code(db: Session, code: str | None) -> Department | None:
 
 
 def _as_time(value: str) -> dt.time:
-    """Parse a validated HH:MM string into a datetime.time for the Time column."""
     return dt.time.fromisoformat(value)
+
+
+def _optional_int(value: str | None, name: str) -> int | None:
+    if not value:
+        return None
+    try:
+        return int(value)
+    except ValueError as exc:
+        raise ApiError(422, "bad_parameter", f"{name} must be a whole number") from exc
 
 
 def _page_args(request: Request) -> tuple[int, int]:
@@ -101,7 +114,10 @@ def _page_args(request: Request) -> tuple[int, int]:
     except ValueError:
         page = 1
     try:
-        size = min(max(int(q.get("page_size", settings.page_size_default)), 1), settings.page_size_max)
+        size = min(
+            max(int(q.get("page_size", settings.page_size_default)), 1),
+            settings.page_size_max,
+        )
     except ValueError:
         size = settings.page_size_default
     return page, size
@@ -151,10 +167,9 @@ def list_students(
 async def import_students(
     request: Request,
     file: UploadFile = File(...),
-    staff: StaffUser = Depends(csrf_guard),
+    staff: StaffUser = Depends(admin_csrf),
     db: Session = Depends(get_db),
 ) -> dict:
-    _require_admin(staff)
     content = await file.read()
     if len(content) > settings.max_import_bytes:
         raise ApiError(422, "file_too_large", "CSV must be under 5 MB")
@@ -179,10 +194,9 @@ async def import_students(
 def create_student(
     payload: GlossaryStudentIn,
     request: Request,
-    staff: StaffUser = Depends(csrf_guard),
+    staff: StaffUser = Depends(admin_csrf),
     db: Session = Depends(get_db),
 ) -> dict:
-    _require_admin(staff)
     register = payload.register_number.strip().upper().replace(" ", "")
     if db.get(Student, register) is not None:
         raise ApiError(409, "duplicate_student", "That register number already exists")
@@ -196,7 +210,10 @@ def create_student(
     )
     db.add(student)
     audit_service.record(
-        db, staff=staff, action="add_student", details={"register_number": register},
+        db,
+        staff=staff,
+        action="add_student",
+        details={"register_number": register},
         source_ip=client_ip(request),
     )
     db.commit()
@@ -208,10 +225,9 @@ def update_student(
     register_number: str,
     payload: GlossaryStudentIn,
     request: Request,
-    staff: StaffUser = Depends(csrf_guard),
+    staff: StaffUser = Depends(admin_csrf),
     db: Session = Depends(get_db),
 ) -> dict:
-    _require_admin(staff)
     student = db.get(Student, register_number.strip().upper())
     if student is None:
         raise ApiError(404, "unknown_student", "Student not found")
@@ -222,8 +238,11 @@ def update_student(
     student.active = payload.active
     student.updated_at = dt.datetime.now(dt.UTC)
     audit_service.record(
-        db, staff=staff, action="edit_student",
-        details={"register_number": student.register_number}, source_ip=client_ip(request),
+        db,
+        staff=staff,
+        action="edit_student",
+        details={"register_number": student.register_number},
+        source_ip=client_ip(request),
     )
     db.commit()
     return {"register_number": student.register_number}
@@ -244,17 +263,19 @@ def list_labs(
 def create_lab(
     payload: LabIn,
     request: Request,
-    staff: StaffUser = Depends(csrf_guard),
+    staff: StaffUser = Depends(admin_csrf),
     db: Session = Depends(get_db),
 ) -> dict:
-    _require_admin(staff)
     opens_at = _as_time(payload.opens_at)
     closes_at = _as_time(payload.closes_at)
     if closes_at <= opens_at:
         raise ApiError(422, "bad_hours", "Closing time must be after opening time")
+    code = payload.code.strip().lower()
+    if db.scalar(select(Lab).where(Lab.code == code)) is not None:
+        raise ApiError(409, "duplicate_lab", f"Lab code '{code}' already exists")
     dept = _department_by_code(db, payload.department_code)
     lab = Lab(
-        code=payload.code.strip().lower(),
+        code=code,
         name=payload.name.strip(),
         department_id=dept.id if dept else None,
         opens_at=opens_at,
@@ -262,6 +283,11 @@ def create_lab(
         active=payload.active,
     )
     db.add(lab)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise ApiError(409, "duplicate_lab", f"Lab code '{code}' already exists") from exc
     audit_service.record(
         db, staff=staff, action="add_lab", details={"code": lab.code}, source_ip=client_ip(request)
     )
@@ -274,10 +300,9 @@ def update_lab(
     lab_id: int,
     payload: LabUpdate,
     request: Request,
-    staff: StaffUser = Depends(csrf_guard),
+    staff: StaffUser = Depends(admin_csrf),
     db: Session = Depends(get_db),
 ) -> dict:
-    _require_admin(staff)
     lab = db.get(Lab, lab_id)
     if lab is None:
         raise ApiError(404, "unknown_lab", "Lab not found")
@@ -302,7 +327,7 @@ def update_lab(
 
 
 # --------------------------------------------------------------------------- #
-# Systems
+# Systems (globally unique numeric PC numbers + CSV import)
 # --------------------------------------------------------------------------- #
 @router.get("/api/admin/systems")
 def list_systems(
@@ -310,38 +335,65 @@ def list_systems(
     staff: StaffUser = Depends(admin_only),
     db: Session = Depends(get_db),
 ) -> dict:
-    stmt = select(System).order_by(System.lab_id, System.system_number)
-    lab_id = request.query_params.get("lab_id")
-    if lab_id:
-        stmt = stmt.where(System.lab_id == int(lab_id))
-    rows = db.scalars(stmt).all()
+    lab_id = _optional_int(request.query_params.get("lab_id"), "lab_id")
+    q = request.query_params.get("q")
+    rows = systems_service.list_with_labs(db, lab_id=lab_id, q=q)
     return {"items": [_system_dict(s) for s in rows]}
+
+
+@router.post("/api/admin/systems/import")
+async def import_systems(
+    request: Request,
+    file: UploadFile = File(...),
+    staff: StaffUser = Depends(admin_csrf),
+    db: Session = Depends(get_db),
+) -> dict:
+    content = await file.read()
+    if len(content) > settings.max_import_bytes:
+        raise ApiError(422, "file_too_large", "CSV must be under 5 MB")
+    result = systems_service.import_csv(db, content)
+    audit_service.record(
+        db,
+        staff=staff,
+        action="import_systems",
+        details={
+            "filename": file.filename,
+            "rows_added": result["rows_added"],
+            "rows_updated": result["rows_updated"],
+            "rows_rejected": result["rows_rejected"],
+        },
+        source_ip=client_ip(request),
+    )
+    db.commit()
+    return result
 
 
 @router.post("/api/admin/systems")
 def create_system(
     payload: SystemIn,
     request: Request,
-    staff: StaffUser = Depends(csrf_guard),
+    staff: StaffUser = Depends(admin_csrf),
     db: Session = Depends(get_db),
 ) -> dict:
-    _require_admin(staff)
-    system, raw_code = systems_service.create_system(db, payload.lab_id, payload.system_number)
+    system = systems_service.create_system(
+        db, payload.lab_id, payload.system_number, active=payload.active
+    )
     audit_service.record(
         db,
         staff=staff,
         action="add_system",
-        details={"system_id": system.id, "lab_id": system.lab_id},
+        details={
+            "system_id": system.id,
+            "system_number": system.system_number,
+            "lab_id": system.lab_id,
+        },
         source_ip=client_ip(request),
     )
     db.commit()
-    return {
-        **_system_dict(system),
-        "pc_code": raw_code,
-        "startup_link": systems_service.startup_link(raw_code),
-        "startup_script_windows": systems_service.startup_script("windows", raw_code),
-        "startup_script_linux": systems_service.startup_script("linux", raw_code),
-    }
+    loaded = db.scalar(
+        select(System).options(joinedload(System.lab)).where(System.id == system.id)
+    )
+    return _system_dict(loaded)
 
 
 @router.patch("/api/admin/systems/{system_id}")
@@ -349,88 +401,47 @@ def update_system(
     system_id: int,
     payload: SystemUpdate,
     request: Request,
-    staff: StaffUser = Depends(csrf_guard),
+    staff: StaffUser = Depends(admin_csrf),
     db: Session = Depends(get_db),
 ) -> dict:
-    _require_admin(staff)
     system = db.get(System, system_id)
     if system is None:
         raise ApiError(404, "unknown_system", "System not found")
-    if payload.system_number is not None:
-        system.system_number = payload.system_number.strip().upper()
+    if payload.lab_id is not None:
+        if db.get(Lab, payload.lab_id) is None:
+            raise ApiError(404, "unknown_lab", "Lab not found")
+        system.lab_id = payload.lab_id
+    if payload.system_number is not None and payload.system_number != system.system_number:
+        exists = db.scalar(
+            select(System).where(
+                System.system_number == payload.system_number,
+                System.id != system.id,
+            )
+        )
+        if exists is not None:
+            raise ApiError(
+                409, "duplicate_system", f"PC number '{payload.system_number}' already exists"
+            )
+        system.system_number = payload.system_number
     if payload.active is not None:
         system.active = payload.active
     audit_service.record(
-        db, staff=staff, action="edit_system", details={"system_id": system.id},
+        db,
+        staff=staff,
+        action="edit_system",
+        details={"system_id": system.id, "system_number": system.system_number},
         source_ip=client_ip(request),
     )
     db.commit()
-    return _system_dict(system)
-
-
-@router.post("/api/admin/systems/{system_id}/rotate-code")
-def rotate_code(
-    system_id: int,
-    request: Request,
-    staff: StaffUser = Depends(csrf_guard),
-    db: Session = Depends(get_db),
-) -> dict:
-    _require_admin(staff)
-    system = db.get(System, system_id)
-    if system is None:
-        raise ApiError(404, "unknown_system", "System not found")
-    raw_code = systems_service.rotate_code(db, system)
-    audit_service.record(
-        db, staff=staff, action="rotate_code", details={"system_id": system.id},
-        source_ip=client_ip(request),
+    loaded = db.scalar(
+        select(System).options(joinedload(System.lab)).where(System.id == system.id)
     )
-    db.commit()
-    return {
-        **_system_dict(system),
-        "pc_code": raw_code,
-        "startup_link": systems_service.startup_link(raw_code),
-        "startup_script_windows": systems_service.startup_script("windows", raw_code),
-        "startup_script_linux": systems_service.startup_script("linux", raw_code),
-    }
-
-
-@router.get("/api/admin/systems/{system_id}/startup-script")
-def startup_script(
-    system_id: int,
-    request: Request,
-    staff: StaffUser = Depends(admin_only),
-    db: Session = Depends(get_db),
-) -> PlainTextResponse:
-    """Download the startup script.
-
-    The raw PC code is never stored, so the caller must supply it (from the
-    one-time creation/rotation response) as ?code=; it is verified against the
-    stored SHA-256 before the script is rendered.
-    """
-    system = db.get(System, system_id)
-    if system is None:
-        raise ApiError(404, "unknown_system", "System not found")
-    code = request.query_params.get("code")
-    if not code or hash_token(code) != system.token_hash:
-        raise ApiError(403, "invalid_pc_code", "A valid one-time PC code is required")
-    os_name = request.query_params.get("os", "windows")
-    script = systems_service.startup_script(os_name, code)
-    ext = "desktop" if os_name == "linux" else "bat"
-    filename = f"{system.system_number}-startup.{ext}"
-    return PlainTextResponse(
-        script,
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
+    return _system_dict(loaded)
 
 
 # --------------------------------------------------------------------------- #
 # Staff accounts
 # --------------------------------------------------------------------------- #
-def _require_admin(staff: StaffUser) -> None:
-    if staff.role != "it_admin":
-        raise ApiError(403, "forbidden", "IT admin only")
-
-
 @router.get("/api/admin/staff")
 def list_staff(
     staff: StaffUser = Depends(admin_only), db: Session = Depends(get_db)
@@ -443,17 +454,17 @@ def list_staff(
 def create_staff(
     payload: StaffIn,
     request: Request,
-    staff: StaffUser = Depends(csrf_guard),
+    staff: StaffUser = Depends(admin_csrf),
     db: Session = Depends(get_db),
 ) -> dict:
-    _require_admin(staff)
-    if db.scalar(select(StaffUser).where(StaffUser.username == payload.username)) is not None:
+    username = payload.username.strip()
+    if db.scalar(select(StaffUser).where(StaffUser.username == username)) is not None:
         raise ApiError(409, "duplicate_staff", "That username already exists")
     dept = _department_by_code(db, payload.department_code)
     if payload.role == "hod" and dept is None:
         raise ApiError(422, "department_required", "An HOD needs a department")
     new = StaffUser(
-        username=payload.username.strip(),
+        username=username,
         name=payload.name.strip(),
         password_hash=hash_password(payload.password),
         role=payload.role,
@@ -462,11 +473,14 @@ def create_staff(
     )
     db.add(new)
     db.flush()
-    for lab_id in payload.lab_ids:
+    for lab_id in set(payload.lab_ids):
         db.add(StaffLab(staff_id=new.id, lab_id=lab_id))
     audit_service.record(
-        db, staff=staff, action="add_staff",
-        details={"staff_id": new.id, "role": new.role}, source_ip=client_ip(request),
+        db,
+        staff=staff,
+        action="add_staff",
+        details={"staff_id": new.id, "role": new.role},
+        source_ip=client_ip(request),
     )
     db.commit()
     return _staff_dict(db, new)
@@ -477,10 +491,9 @@ def update_staff(
     staff_id: int,
     payload: StaffUpdate,
     request: Request,
-    staff: StaffUser = Depends(csrf_guard),
+    staff: StaffUser = Depends(admin_csrf),
     db: Session = Depends(get_db),
 ) -> dict:
-    _require_admin(staff)
     target = db.get(StaffUser, staff_id)
     if target is None:
         raise ApiError(404, "unknown_staff", "Staff member not found")
@@ -497,10 +510,13 @@ def update_staff(
         target.active = payload.active
     if payload.lab_ids is not None:
         db.query(StaffLab).filter(StaffLab.staff_id == target.id).delete()
-        for lab_id in payload.lab_ids:
+        for lab_id in set(payload.lab_ids):
             db.add(StaffLab(staff_id=target.id, lab_id=lab_id))
     audit_service.record(
-        db, staff=staff, action="edit_staff", details={"staff_id": target.id},
+        db,
+        staff=staff,
+        action="edit_staff",
+        details={"staff_id": target.id},
         source_ip=client_ip(request),
     )
     db.commit()
@@ -508,7 +524,7 @@ def update_staff(
 
 
 # --------------------------------------------------------------------------- #
-# Audit log
+# Audit log & departments
 # --------------------------------------------------------------------------- #
 @router.get("/api/admin/audit-log")
 def audit_log(
@@ -519,16 +535,20 @@ def audit_log(
     q = request.query_params
     page, size = _page_args(request)
     stmt = select(AuditLog)
-    if q.get("staff_id"):
-        stmt = stmt.where(AuditLog.staff_id == int(q["staff_id"]))
-    if q.get("entry_id"):
-        stmt = stmt.where(AuditLog.entry_id == int(q["entry_id"]))
-    if q.get("date_from"):
-        start = dt.datetime.combine(dt.date.fromisoformat(q["date_from"]), dt.time.min)
+    staff_id = _optional_int(q.get("staff_id"), "staff_id")
+    entry_id = _optional_int(q.get("entry_id"), "entry_id")
+    if staff_id is not None:
+        stmt = stmt.where(AuditLog.staff_id == staff_id)
+    if entry_id is not None:
+        stmt = stmt.where(AuditLog.entry_id == entry_id)
+    date_from = parse_date(q.get("date_from"))
+    date_to = parse_date(q.get("date_to"))
+    if date_from is not None:
+        start, _ = day_bounds(date_from)
         stmt = stmt.where(AuditLog.created_at >= start)
-    if q.get("date_to"):
-        end = dt.datetime.combine(dt.date.fromisoformat(q["date_to"]), dt.time.max)
-        stmt = stmt.where(AuditLog.created_at <= end)
+    if date_to is not None:
+        _, end = day_bounds(date_to)
+        stmt = stmt.where(AuditLog.created_at < end)
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = db.scalars(
         stmt.order_by(AuditLog.created_at.desc()).offset((page - 1) * size).limit(size)

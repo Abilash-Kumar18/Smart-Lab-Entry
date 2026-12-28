@@ -1,4 +1,4 @@
-"""Reports: summary, live view and system conflicts."""
+"""Reports: summary (lab/dept/year/day/slot), live view, and PC conflicts."""
 
 from __future__ import annotations
 
@@ -9,14 +9,12 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.config import settings
 from app.errors import ApiError
-from app.models import Entry
+from app.models import Department, Entry, Lab, TimeSlot
 from app.timeutil import day_bounds, now
 
 
 def _hours():
-    return func.sum(
-        func.extract("epoch", Entry.ends_at - Entry.starts_at)
-    ) / 3600.0
+    return func.sum(func.extract("epoch", Entry.ends_at - Entry.starts_at)) / 3600.0
 
 
 def summary(
@@ -27,26 +25,54 @@ def summary(
     date_to: dt.date | None,
     lab_ids: list[int] | None,
 ) -> list[dict]:
-    if dimension not in ("lab", "department", "year", "day"):
-        raise ApiError(422, "bad_dimension", "dimension must be lab, department, year or day")
+    if dimension not in ("lab", "department", "year", "day", "slot"):
+        raise ApiError(
+            422,
+            "bad_dimension",
+            "dimension must be lab, department, year, day or slot",
+        )
 
-    if dimension == "lab":
-        key = Entry.lab_id
-        label = Entry.lab_id
-    elif dimension == "department":
-        key = Entry.department_id
-        label = Entry.department_id
-    elif dimension == "year":
-        key = Entry.student_year
-        label = Entry.student_year
-    else:
-        day = cast(func.timezone(settings.timezone, Entry.starts_at), Date)
-        key = day
-        label = day
-
-    stmt = select(key.label("key"), func.count().label("count"), _hours().label("hours")).where(
+    stmt = select(func.count().label("count"), _hours().label("hours")).where(
         Entry.status == "active"
     )
+    if dimension == "lab":
+        stmt = (
+            stmt.add_columns(Entry.lab_id.label("key"), Lab.name.label("label"))
+            .join(Lab, Entry.lab_id == Lab.id)
+            .group_by(Entry.lab_id, Lab.name)
+            .order_by(Lab.name)
+        )
+    elif dimension == "department":
+        stmt = (
+            stmt.add_columns(Entry.department_id.label("key"), Department.name.label("label"))
+            .join(Department, Entry.department_id == Department.id)
+            .group_by(Entry.department_id, Department.name)
+            .order_by(Department.name)
+        )
+    elif dimension == "year":
+        stmt = (
+            stmt.add_columns(Entry.student_year.label("key"), Entry.student_year.label("label"))
+            .group_by(Entry.student_year)
+            .order_by(Entry.student_year)
+        )
+    elif dimension == "slot":
+        stmt = (
+            stmt.add_columns(
+                Entry.slot_id.label("key"),
+                func.coalesce(TimeSlot.label, "Custom / edited").label("label"),
+            )
+            .outerjoin(TimeSlot, Entry.slot_id == TimeSlot.id)
+            .group_by(Entry.slot_id, TimeSlot.label, TimeSlot.sort_order)
+            .order_by(TimeSlot.sort_order.nulls_last(), Entry.slot_id)
+        )
+    else:
+        day = cast(func.timezone(settings.timezone, Entry.starts_at), Date)
+        stmt = (
+            stmt.add_columns(day.label("key"), day.label("label"))
+            .group_by(day)
+            .order_by(day)
+        )
+
     if lab_ids is not None:
         stmt = stmt.where(Entry.lab_id.in_(lab_ids)) if lab_ids else stmt.where(False)
     if date_from is not None:
@@ -55,12 +81,12 @@ def summary(
     if date_to is not None:
         _, end = day_bounds(date_to)
         stmt = stmt.where(Entry.starts_at < end)
-    stmt = stmt.group_by(label).order_by(label)
 
     rows = db.execute(stmt).all()
     return [
         {
             "key": r.key.isoformat() if isinstance(r.key, dt.date) else r.key,
+            "label": r.label.isoformat() if isinstance(r.label, dt.date) else str(r.label),
             "count": int(r.count),
             "hours": round(float(r.hours or 0), 2),
         }
@@ -72,7 +98,11 @@ def live_now(db: Session, lab_ids: list[int] | None) -> list[Entry]:
     moment = now()
     stmt = (
         select(Entry)
-        .options(joinedload(Entry.lab), joinedload(Entry.system))
+        .options(
+            joinedload(Entry.lab),
+            joinedload(Entry.system),
+            joinedload(Entry.slot),
+        )
         .where(
             Entry.status == "active",
             Entry.starts_at <= moment,
@@ -85,7 +115,7 @@ def live_now(db: Session, lab_ids: list[int] | None) -> list[Entry]:
 
 
 def conflicts(db: Session, lab_ids: list[int] | None) -> list[dict]:
-    """Two different students on one system in overlapping active slots (FR-7)."""
+    """Two different students on the same PC in overlapping active slots."""
     if lab_ids is not None and not lab_ids:
         return []
     lab_clause = ""
@@ -95,7 +125,9 @@ def conflicts(db: Session, lab_ids: list[int] | None) -> list[dict]:
         params["lab_ids"] = lab_ids
     sql = text(
         f"""
-        SELECT a.id AS a_id, b.id AS b_id, a.system_id, a.lab_id,
+        SELECT a.id AS a_id, b.id AS b_id,
+               a.system_id, s.system_number,
+               a.lab_id, l.name AS lab_name,
                a.register_number AS a_reg, b.register_number AS b_reg,
                a.student_name AS a_name, b.student_name AS b_name,
                a.starts_at AS a_start, a.ends_at AS a_end,
@@ -106,8 +138,9 @@ def conflicts(db: Session, lab_ids: list[int] | None) -> list[dict]:
          AND a.id < b.id
          AND a.register_number <> b.register_number
          AND tstzrange(a.starts_at, a.ends_at) && tstzrange(b.starts_at, b.ends_at)
+        JOIN systems s ON s.id = a.system_id
+        JOIN labs l ON l.id = a.lab_id
         WHERE a.status = 'active' AND b.status = 'active'
-          AND a.system_id IS NOT NULL
           {lab_clause}
         ORDER BY a.starts_at DESC
         """

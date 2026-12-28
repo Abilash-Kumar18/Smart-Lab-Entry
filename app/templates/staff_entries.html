@@ -4,11 +4,20 @@
 {% block content %}
 <div class="panel">
   <h1>Lab entries</h1>
+  {% if not can_edit %}
+  <p class="muted">Read-only access for your department's labs.</p>
+  {% endif %}
   <form id="filters" class="filters">
     <div class="field"><label for="f-from">From</label><input type="date" id="f-from" name="date_from"></div>
     <div class="field"><label for="f-to">To</label><input type="date" id="f-to" name="date_to"></div>
     <div class="field"><label for="f-lab">Lab id</label><input type="number" id="f-lab" name="lab_id" min="1"></div>
-    <div class="field"><label for="f-system">System id</label><input type="number" id="f-system" name="system_id" min="1"></div>
+    <div class="field"><label for="f-pc">PC number</label><input type="text" id="f-pc" name="system_number" inputmode="numeric" placeholder="e.g. 1852"></div>
+    <div class="field"><label for="f-slot">Slot</label>
+      <select id="f-slot" name="slot_id">
+        <option value="">Any</option>
+        {% for s in slots %}<option value="{{ s.id }}">{{ s.label }}</option>{% endfor %}
+      </select>
+    </div>
     <div class="field"><label for="f-dept">Department id</label><input type="number" id="f-dept" name="department_id" min="1"></div>
     <div class="field"><label for="f-year">Year</label>
       <select id="f-year" name="year"><option value="">Any</option>
@@ -28,12 +37,14 @@
 
 <div class="panel">
   <div class="table-wrap">
-    <table id="entries-table">
+    <table id="entries-table" data-can-edit="{{ 'true' if can_edit else 'false' }}">
       <thead>
-        <tr><th>Sno</th><th>Register no.</th><th>Name</th><th>Dept</th><th>Year</th>
-        <th>Lab</th><th>System</th><th>In</th><th>Out</th><th>Status</th><th></th></tr>
+        <tr>
+          <th>Sno</th><th>Register no.</th><th>Name</th><th>Dept</th><th>Year</th>
+          <th>Lab</th><th>PC no.</th><th>Slot</th><th>In</th><th>Out</th><th>Status</th><th></th>
+        </tr>
       </thead>
-      <tbody><tr><td colspan="11" class="muted">Loading&hellip;</td></tr></tbody>
+      <tbody><tr><td colspan="12" class="muted">Loading&hellip;</td></tr></tbody>
     </table>
   </div>
   <div class="inline-form" style="margin-top:14px;">

@@ -1,8 +1,9 @@
-/* Staff area behaviour. Loaded only on staff/admin pages. */
+/* Staff area behaviour. Loaded only on staff/admin pages (CSP safe). */
 (function () {
   "use strict";
 
   function $(id) { return document.getElementById(id); }
+
   function csrfToken() {
     var holder = document.querySelector("[data-csrf]");
     var value = holder ? holder.getAttribute("data-csrf") : "";
@@ -19,7 +20,9 @@
     );
     var res = await fetch(url, options);
     var body = null;
-    if (res.status !== 204) { body = await res.json().catch(function () { return null; }); }
+    if (res.status !== 204) {
+      body = await res.json().catch(function () { return null; });
+    }
     if (!res.ok) {
       var msg = (body && body.error && body.error.message) || ("Request failed (" + res.status + ")");
       throw new Error(msg);
@@ -39,6 +42,21 @@
     return isNaN(d.getTime()) ? iso : d.toLocaleString([], { hour12: false });
   }
 
+  function renderImportResult(box, res) {
+    box.innerHTML = "";
+    var rejected = res.rejected_rows || [];
+    if (!rejected.length) {
+      box.textContent = "All rows imported.";
+      return;
+    }
+    box.appendChild(el("strong", "Rejected rows:"));
+    var list = el("ul");
+    rejected.forEach(function (x) {
+      list.appendChild(el("li", "line " + x.line + ": " + x.reason));
+    });
+    box.appendChild(list);
+  }
+
   // ---- logout ----
   var logout = $("logout-btn");
   if (logout) {
@@ -52,22 +70,24 @@
   // ---- entries page ----
   var entriesTable = $("entries-table");
   if (entriesTable) {
+    var canEdit = entriesTable.dataset.canEdit === "true";
     var state = { page: 1, pageSize: 25, total: 0 };
 
-    function entryQuery(extra) {
+    function entryQuery(includePaging) {
       var form = $("filters");
       var params = new URLSearchParams();
       new FormData(form).forEach(function (v, k) { if (v) params.set(k, v); });
-      params.set("page", state.page);
-      params.set("page_size", state.pageSize);
-      if (extra) Object.keys(extra).forEach(function (k) { params.set(k, extra[k]); });
+      if (includePaging) {
+        params.set("page", state.page);
+        params.set("page_size", state.pageSize);
+      }
       return params;
     }
 
     function load() {
-      var params = entryQuery();
-      $("export-link").href = "/api/staff/entries/export.csv?" + params.toString().replace(/page=[^&]*&?/, "").replace(/page_size=[^&]*&?/, "");
-      api("/api/staff/entries?" + params.toString())
+      var exportParams = entryQuery(false);
+      $("export-link").href = "/api/staff/entries/export.csv?" + exportParams.toString();
+      api("/api/staff/entries?" + entryQuery(true).toString())
         .then(render)
         .catch(function (e) { renderError(e.message); });
     }
@@ -79,52 +99,62 @@
       if (!data.items.length) {
         var tr = document.createElement("tr");
         var td = el("td", "No entries for these filters.");
-        td.colSpan = 11; td.className = "muted";
+        td.colSpan = 12; td.className = "muted";
         tr.appendChild(td); tbody.appendChild(tr);
       }
       data.items.forEach(function (e) {
         var tr = document.createElement("tr");
         [e.id, e.register_number, e.student_name, e.department_name, e.student_year,
-         e.lab_name, e.system_number, fmt(e.starts_at), fmt(e.ends_at)].forEach(function (v) {
+         e.lab_name, e.system_number, e.slot_label || "Custom",
+         fmt(e.starts_at), fmt(e.ends_at)].forEach(function (v) {
           tr.appendChild(el("td", v == null ? "" : String(v)));
         });
         var statusTd = el("td");
-        statusTd.appendChild(el("span", e.status)).className = "badge " + e.status;
+        var badge = el("span", e.status);
+        badge.className = "badge " + e.status;
+        statusTd.appendChild(badge);
         tr.appendChild(statusTd);
 
         var actions = el("td");
-        if (e.status === "active") {
-          var edit = el("button", "Edit"); edit.type = "button"; edit.className = "small secondary";
+        if (canEdit && e.status === "active") {
+          var edit = el("button", "Edit");
+          edit.type = "button"; edit.className = "small secondary";
           edit.addEventListener("click", function () { editEntry(e); });
-          var cancel = el("button", "Cancel"); cancel.type = "button"; cancel.className = "small danger";
+          var cancel = el("button", "Cancel");
+          cancel.type = "button"; cancel.className = "small danger";
           cancel.addEventListener("click", function () { cancelEntry(e); });
-          actions.appendChild(edit); actions.appendChild(document.createTextNode(" "));
+          actions.appendChild(edit);
+          actions.appendChild(document.createTextNode(" "));
           actions.appendChild(cancel);
         }
         tr.appendChild(actions);
         tbody.appendChild(tr);
       });
-      $("page-info").textContent = "Page " + data.page + " · " + data.total + " entries";
+      $("page-info").textContent = "Page " + data.page + " \u00b7 " + data.total + " entries";
     }
 
     function renderError(msg) {
       var tbody = entriesTable.tBodies[0];
       tbody.innerHTML = "";
       var tr = document.createElement("tr");
-      var td = el("td", msg); td.colSpan = 11; td.className = "error";
+      var td = el("td", msg);
+      td.colSpan = 12; td.className = "error";
       tr.appendChild(td); tbody.appendChild(tr);
     }
 
     function editEntry(e) {
+      var pc = prompt("New PC number (blank to keep " + e.system_number + "):", "");
+      if (pc === null) return;
       var inTime = prompt("New in time (HH:MM), blank to keep:", "");
       if (inTime === null) return;
       var outTime = prompt("New out time (HH:MM), blank to keep:", "");
       if (outTime === null) return;
-      var reason = prompt("Reason for change (required):", "");
+      var reason = prompt("Reason for change (required, min 3 chars):", "");
       if (!reason) return;
       var body = { reason: reason };
-      if (inTime) body.in_time = inTime;
-      if (outTime) body.out_time = outTime;
+      if (pc.trim()) body.system_number = pc.trim();
+      if (inTime.trim()) body.in_time = inTime.trim();
+      if (outTime.trim()) body.out_time = outTime.trim();
       api("/api/staff/entries/" + e.id, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -133,7 +163,7 @@
     }
 
     function cancelEntry(e) {
-      var reason = prompt("Reason for cancelling (required):", "");
+      var reason = prompt("Reason for cancelling (required, min 3 chars):", "");
       if (!reason) return;
       api("/api/staff/entries/" + e.id + "/cancel", {
         method: "POST",
@@ -163,12 +193,13 @@
           panel.appendChild(el("h3", lab.lab_name + " (" + lab.entries.length + ")"));
           var table = el("table");
           var thead = el("thead"); var hr = el("tr");
-          ["Register no.", "Name", "System", "In", "Out"].forEach(function (h) { hr.appendChild(el("th", h)); });
+          ["Register no.", "Name", "PC no.", "Slot", "In", "Out"].forEach(function (h) { hr.appendChild(el("th", h)); });
           thead.appendChild(hr); table.appendChild(thead);
           var tbody = el("tbody");
           lab.entries.forEach(function (e) {
             var tr = el("tr");
-            [e.register_number, e.student_name, e.system_number, fmt(e.starts_at), fmt(e.ends_at)]
+            [e.register_number, e.student_name, e.system_number, e.slot_label || "Custom",
+             fmt(e.starts_at), fmt(e.ends_at)]
               .forEach(function (v) { tr.appendChild(el("td", v == null ? "" : String(v))); });
             tbody.appendChild(tr);
           });
@@ -187,12 +218,14 @@
       conflictsBody.innerHTML = "";
       if (!data.items.length) { conflictsBody.appendChild(el("p", "No conflicts found.")); return; }
       var table = el("table"); var thead = el("thead"); var hr = el("tr");
-      ["System", "Student A", "Student B", "A slot", "B slot"].forEach(function (h) { hr.appendChild(el("th", h)); });
+      ["Lab", "PC no.", "Student A", "Student B", "A slot", "B slot"].forEach(function (h) {
+        hr.appendChild(el("th", h));
+      });
       thead.appendChild(hr); table.appendChild(thead);
       var tbody = el("tbody");
       data.items.forEach(function (c) {
         var tr = el("tr");
-        [c.system_id, c.a_reg + " " + c.a_name, c.b_reg + " " + c.b_name,
+        [c.lab_name, c.system_number, c.a_reg + " " + c.a_name, c.b_reg + " " + c.b_name,
          fmt(c.a_start) + " - " + fmt(c.a_end), fmt(c.b_start) + " - " + fmt(c.b_end)]
           .forEach(function (v) { tr.appendChild(el("td", String(v))); });
         tbody.appendChild(tr);
@@ -219,7 +252,8 @@
         }
         data.rows.forEach(function (r) {
           var tr = el("tr");
-          [r.key, r.count, r.hours].forEach(function (v) { tr.appendChild(el("td", String(v))); });
+          [r.label != null ? r.label : r.key, r.count, r.hours]
+            .forEach(function (v) { tr.appendChild(el("td", String(v))); });
           tbody.appendChild(tr);
         });
       }).catch(function (e) {
@@ -231,7 +265,10 @@
     $("summary-filters").addEventListener("submit", function (ev) { ev.preventDefault(); loadSummary(); });
     $("summary-csv").addEventListener("click", function () {
       var lines = ["group,entries,hours"];
-      lastRows.forEach(function (r) { lines.push([r.key, r.count, r.hours].join(",")); });
+      lastRows.forEach(function (r) {
+        var label = String(r.label != null ? r.label : r.key).replace(/"/g, '""');
+        lines.push('"' + label + '",' + r.count + "," + r.hours);
+      });
       var blob = new Blob([lines.join("\n")], { type: "text/csv" });
       var url = URL.createObjectURL(blob);
       var a = document.createElement("a"); a.href = url; a.download = "summary.csv"; a.click();
@@ -248,14 +285,6 @@
       box.className = "flash " + (ok ? "ok" : "err");
       box.hidden = false;
     };
-    var showCode = function (data) {
-      $("code-panel").hidden = false;
-      $("code-value").textContent =
-        "System: " + data.system_number + "\nPC code: " + data.pc_code +
-        "\n\nWindows .bat:\n" + data.startup_script_windows +
-        "\nLinux .desktop:\n" + data.startup_script_linux;
-      $("code-panel").scrollIntoView({ behavior: "smooth" });
-    };
 
     $("import-form").addEventListener("submit", function (ev) {
       ev.preventDefault();
@@ -263,12 +292,21 @@
       fd.append("file", $("import-file").files[0]);
       api("/api/admin/students/import", { method: "POST", body: fd })
         .then(function (r) {
-          flash("Added " + r.rows_added + ", updated " + r.rows_updated + ", rejected " + r.rows_rejected, true);
-          var rejected = r.rejected_rows || [];
-          $("import-result").innerHTML = rejected.length
-            ? "<strong>Rejected rows:</strong><br>" +
-              rejected.map(function (x) { return "line " + x.line + ": " + x.reason; }).join("<br>")
-            : "All rows imported.";
+          flash("Students: added " + r.rows_added + ", updated " + r.rows_updated + ", rejected " + r.rows_rejected, true);
+          renderImportResult($("import-result"), r);
+        })
+        .catch(function (e) { flash(e.message, false); });
+    });
+
+    $("system-import-form").addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      var fd = new FormData();
+      fd.append("file", $("system-import-file").files[0]);
+      api("/api/admin/systems/import", { method: "POST", body: fd })
+        .then(function (r) {
+          flash("PCs: added " + r.rows_added + ", updated " + r.rows_updated + ", rejected " + r.rows_rejected, true);
+          renderImportResult($("system-import-result"), r);
+          loadSystems();
         })
         .catch(function (e) { flash(e.message, false); });
     });
@@ -324,29 +362,24 @@
       api("/api/admin/systems", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ lab_id: parseInt($("system-lab").value, 10), system_number: $("system-number").value }),
-      }).then(function (data) { flash("System added", true); showCode(data); loadSystems(); ev.target.reset(); })
+        body: JSON.stringify({
+          lab_id: parseInt($("system-lab").value, 10),
+          system_number: $("system-number").value.trim(),
+        }),
+      }).then(function () { flash("PC added", true); loadSystems(); ev.target.reset(); })
         .catch(function (e) { flash(e.message, false); });
     });
 
     function loadSystems() {
       api("/api/admin/systems").then(function (data) {
         var box = $("system-list"); box.innerHTML = "";
+        if (!data.items.length) { box.textContent = "No PCs registered yet."; return; }
         var table = el("table"); var tbody = el("tbody");
         data.items.forEach(function (s) {
           var tr = el("tr");
-          [s.id, "lab " + s.lab_id, s.system_number, s.active ? "active" : "inactive"]
+          [s.system_number, s.lab_name || ("lab " + s.lab_id), s.active ? "active" : "inactive"]
             .forEach(function (v) { tr.appendChild(el("td", String(v))); });
-          var actions = el("td");
-          var rotate = el("button", "Rotate code"); rotate.type = "button"; rotate.className = "small secondary";
-          rotate.addEventListener("click", function () {
-            if (!confirm("Rotate the code for " + s.system_number + "? The old startup link stops working.")) return;
-            api("/api/admin/systems/" + s.id + "/rotate-code", { method: "POST" })
-              .then(function (data) { flash("Code rotated", true); showCode(data); })
-              .catch(function (e) { flash(e.message, false); });
-          });
-          actions.appendChild(rotate);
-          tr.appendChild(actions); tbody.appendChild(tr);
+          tbody.appendChild(tr);
         });
         table.appendChild(tbody); box.appendChild(table);
       });

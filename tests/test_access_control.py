@@ -1,4 +1,4 @@
-"""Milestone 3: allow-list, security headers, CSRF."""
+"""Allow-list, security headers, CSRF, error shape, and production secret guard."""
 
 from __future__ import annotations
 
@@ -23,7 +23,6 @@ def test_spoofed_forwarded_for_cannot_bypass(blocked_client):
 
 
 def test_forwarded_for_trusted_from_proxy(client):
-    # peer is 127.0.0.1 (trusted proxy); a blocked client is forwarded.
     res = client.get("/healthz", headers={"X-Forwarded-For": "8.8.8.8"})
     assert res.status_code == 403
 
@@ -42,8 +41,7 @@ def test_staff_api_requires_login(client):
 
 def test_csrf_required_on_mutating_calls(client, seed):
     login(client, "itadmin")
-    # No X-CSRF-Token header.
-    res = client.patch("/api/staff/entries/1", json={"reason": "test"})
+    res = client.patch("/api/staff/entries/1", json={"reason": "test reason"})
     assert res.status_code == 403
     assert res.json()["error"]["code"] == "csrf_failed"
 
@@ -52,7 +50,7 @@ def test_wrong_csrf_token_rejected(client, seed):
     login(client, "itadmin")
     res = client.patch(
         "/api/staff/entries/1",
-        json={"reason": "test"},
+        json={"reason": "test reason"},
         headers={"X-CSRF-Token": "wrong"},
     )
     assert res.status_code == 403
@@ -85,5 +83,4 @@ def test_production_refuses_placeholder_secret_key():
 
     real = Settings(environment="production", secret_key=secrets.token_urlsafe(48))
     assert real.environment == "production"
-    # Local development keeps working with the default key.
     assert Settings().environment == "development"

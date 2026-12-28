@@ -10,12 +10,22 @@
 <div class="grid-2">
   <div class="panel">
     <h2>Import students (CSV)</h2>
-    <p class="muted">Columns: register_number, name, department_code, year. Adds or updates.</p>
+    <p class="muted">Columns: <code>register_number, name, department_code, year</code>. Adds or updates.</p>
     <form id="import-form" enctype="multipart/form-data">
       <input type="file" id="import-file" name="file" accept=".csv,text/csv" required>
-      <button type="submit" style="margin-top:14px;">Upload</button>
+      <button type="submit" style="margin-top:14px;">Upload students</button>
     </form>
     <div id="import-result" class="muted" style="margin-top:12px;"></div>
+  </div>
+
+  <div class="panel">
+    <h2>Import PCs (CSV)</h2>
+    <p class="muted">Columns: <code>system_number, lab_code</code> (optional: <code>active</code>). Numeric PC numbers only (e.g. 1852).</p>
+    <form id="system-import-form" enctype="multipart/form-data">
+      <input type="file" id="system-import-file" name="file" accept=".csv,text/csv" required>
+      <button type="submit" style="margin-top:14px;">Upload PCs</button>
+    </form>
+    <div id="system-import-result" class="muted" style="margin-top:12px;"></div>
   </div>
 
   <div class="panel">
@@ -34,18 +44,18 @@
       <input type="text" id="lab-name" placeholder="name" required>
       <input type="text" id="lab-dept" placeholder="dept code">
       <input type="time" id="lab-opens" value="09:00" required>
-      <input type="time" id="lab-closes" value="17:00" required>
+      <input type="time" id="lab-closes" value="16:00" required>
       <button type="submit">Add lab</button>
     </form>
     <div id="lab-list" style="margin-top:12px;"></div>
   </div>
 
   <div class="panel">
-    <h2>Systems (PC codes)</h2>
+    <h2>Systems (unique PC numbers)</h2>
     <form id="system-form" class="inline-form">
       <input type="number" id="system-lab" placeholder="lab id" min="1" required>
-      <input type="text" id="system-number" placeholder="PC-07" required>
-      <button type="submit">Add system</button>
+      <input type="text" id="system-number" inputmode="numeric" pattern="[0-9]{1,6}" placeholder="e.g. 1852" required>
+      <button type="submit">Add PC</button>
     </form>
     <div id="system-list" style="margin-top:12px;"></div>
   </div>
@@ -58,7 +68,7 @@
       <input type="password" id="staff-password" placeholder="password (8+)" required>
       <select id="staff-role">
         <option value="lab_incharge">lab in-charge</option>
-        <option value="hod">HOD</option>
+        <option value="hod">HOD (read-only)</option>
         <option value="it_admin">IT admin</option>
       </select>
       <input type="text" id="staff-dept" placeholder="dept code (HOD)">
@@ -67,16 +77,10 @@
     </form>
     <div id="staff-list" style="margin-top:12px;"></div>
   </div>
-
-  <div class="panel">
-    <h2>Audit log</h2>
-    <div id="audit-list" class="muted">Loading&hellip;</div>
-  </div>
 </div>
 
-<div class="panel" id="code-panel" hidden>
-  <h2>PC code (shown once)</h2>
-  <p class="muted">Copy this now. It is never stored in plain text and cannot be shown again.</p>
-  <pre id="code-value"></pre>
+<div class="panel">
+  <h2>Audit log</h2>
+  <div id="audit-list" class="muted">Loading&hellip;</div>
 </div>
 {% endblock %}
