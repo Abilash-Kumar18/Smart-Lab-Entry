@@ -7,12 +7,6 @@ code in a startup link. Staff (lab in-charge, HOD, IT admin) log in to search,
 export, correct, and cancel entries, and to manage students, labs, systems and
 staff accounts.
 
-Built against `PRD Smart Lab Entry Register.md` (the source of truth for the
-schema, indexes and API routes).
-
-
-
----
 
 ## Contents
 
