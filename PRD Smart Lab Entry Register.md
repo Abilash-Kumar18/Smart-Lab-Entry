@@ -6,7 +6,9 @@ Oct 9, 2026 · @AK
 
 The lab register becomes a web form hosted on AWS and open only to the college network, where a student enters only a register number and a time slot. Name, department and year come from the student list, and the system number comes from a private code in each PC's startup link.
 
+
 Today each visit means handwriting eight fields: Sno, name, register number, system number or laptop, department, year, in time and out time. It is slow, entries get missed, and students tire of writing it daily. The form removes five of those fields from the student's work and keeps every entry in one searchable database shared by all labs.
+
 
 When a lab PC starts, the form opens in its default browser, so students never have to find the address.
 
